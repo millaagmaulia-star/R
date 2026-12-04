@@ -86,8 +86,8 @@ import androidx.media3.ui.PlayerView
 import com.example.R
 import com.purestream.studio.audio.CleanVideoAudioEngine
 import com.purestream.studio.audio.DspSettings
-import com.purestream.studio.data.DspPreset
 import com.purestream.studio.data.DspPresetManager
+import com.purestream.studio.network.VideoStreamItem
 import com.purestream.studio.ui.theme.AnalogRotaryKnob
 import com.purestream.studio.ui.theme.BrushedTitaniumPanel
 import com.purestream.studio.ui.theme.DualAnalogVuMeter
@@ -117,7 +117,7 @@ fun AnalogStudioPlayerScreen(
 
     var presets by remember { mutableStateOf(presetManager.getAllPresets()) }
     var activePresetId by remember {
-        mutableStateOf(presetManager.getLastActiveState().activePresetId)
+        mutableStateOf(presetManager.getLastActiveProfile().activePresetId)
     }
     var showSavePresetDialog by remember { mutableStateOf(false) }
 
@@ -149,13 +149,13 @@ fun AnalogStudioPlayerScreen(
     }
 
     // Start streaming the selected video when screen opens or streamUrl changes
-    LaunchedEffect(videoItem.streamUrl) {
-        engine.playStream(videoItem.streamUrl)
+    LaunchedEffect(videoItem.streamUrl, videoItem.audioStreamUrl) {
+        engine.playStream(videoItem.streamUrl, videoItem.audioStreamUrl)
     }
 
     // Persist active DSP state automatically whenever settings or sample rate change
     LaunchedEffect(dspSettings, activePresetId, outputSpec.sampleRateHz) {
-        presetManager.saveLastActiveState(
+        presetManager.saveLastActiveProfile(
             settings = dspSettings,
             activePresetId = activePresetId,
             sampleRateHz = outputSpec.sampleRateHz
@@ -256,7 +256,7 @@ fun AnalogStudioPlayerScreen(
                         border = BorderStroke(1.dp, StudioColors.MetalBezel)
                     ) {
                         Text(
-                            text = videoItem.streamProtocolBadge,
+                            text = videoItem.resolutionLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioColors.TextSecondary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -331,7 +331,12 @@ fun AnalogStudioPlayerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Button(
-                                    onClick = { engine.playStream(videoItem.streamUrl) },
+                                    onClick = {
+                                        engine.playStream(
+                                            videoItem.streamUrl,
+                                            videoItem.audioStreamUrl
+                                        )
+                                    },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = StudioColors.IndicatorLedOrange,
                                         contentColor = Color.Black

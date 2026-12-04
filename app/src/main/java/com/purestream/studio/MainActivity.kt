@@ -13,14 +13,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import com.example.R
 import com.purestream.studio.audio.CleanVideoAudioEngine
 import com.purestream.studio.data.DspPresetManager
+import com.purestream.studio.network.VideoStreamItem
 import com.purestream.studio.ui.screens.AnalogStudioPlayerScreen
-import com.purestream.studio.ui.screens.CuratedStreamCatalog
 import com.purestream.studio.ui.screens.HomeSearchScreen
-import com.purestream.studio.ui.screens.StreamCategory
-import com.purestream.studio.ui.screens.VideoStreamItem
 import com.purestream.studio.ui.theme.PureStreamStudioTheme
 import kotlinx.serialization.Serializable
 
@@ -32,11 +29,14 @@ data class PlayerRoute(
     val streamId: String,
     val title: String,
     val channel: String,
-    val streamUrl: String,
-    val protocolBadge: String,
-    val audioSpecBadge: String,
     val durationLabel: String,
-    val isLive: Boolean
+    val resolutionLabel: String,
+    val audioSpecBadge: String,
+    val streamUrl: String,
+    val thumbnailUrl: String,
+    val videoId: String = "",
+    val audioStreamUrl: String? = null,
+    val isYouTubePiped: Boolean = false
 )
 
 class MainActivity : ComponentActivity() {
@@ -53,9 +53,9 @@ class MainActivity : ComponentActivity() {
 
         presetManager = DspPresetManager(applicationContext)
         audioEngine = CleanVideoAudioEngine(applicationContext).apply {
-            val savedSession = presetManager.getLastActiveState()
-            setSampleRate(savedSession.sampleRateHz)
-            applyDspSettings(savedSession.toDspSettings())
+            val savedProfile = presetManager.getLastActiveProfile()
+            setSampleRate(savedProfile.sampleRateHz)
+            applyDspSettings(savedProfile.toDspSettings())
         }
 
         setContent {
@@ -76,11 +76,14 @@ class MainActivity : ComponentActivity() {
                                         streamId = item.id,
                                         title = item.title,
                                         channel = item.channel,
-                                        streamUrl = item.streamUrl,
-                                        protocolBadge = item.streamProtocolBadge,
-                                        audioSpecBadge = item.audioSpecBadge,
                                         durationLabel = item.durationLabel,
-                                        isLive = item.isLive
+                                        resolutionLabel = item.resolutionLabel,
+                                        audioSpecBadge = item.audioSpecBadge,
+                                        streamUrl = item.streamUrl,
+                                        thumbnailUrl = item.thumbnailUrl,
+                                        videoId = item.videoId,
+                                        audioStreamUrl = item.audioStreamUrl,
+                                        isYouTubePiped = item.isYouTubePiped
                                     )
                                 )
                             }
@@ -90,20 +93,19 @@ class MainActivity : ComponentActivity() {
                     composable<PlayerRoute> { backStackEntry ->
                         val route = backStackEntry.toRoute<PlayerRoute>()
                         val videoItem = remember(route) {
-                            CuratedStreamCatalog.items.firstOrNull { it.id == route.streamId }
-                                ?: VideoStreamItem(
-                                    id = route.streamId,
-                                    title = route.title,
-                                    channel = route.channel,
-                                    category = StreamCategory.LIVE,
-                                    durationLabel = route.durationLabel,
-                                    streamProtocolBadge = route.protocolBadge,
-                                    audioSpecBadge = route.audioSpecBadge,
-                                    streamUrl = route.streamUrl,
-                                    thumbnailUrl = "",
-                                    fallbackDrawable = R.drawable.img_studio_hero_1796405860092,
-                                    isLive = route.isLive
-                                )
+                            VideoStreamItem(
+                                id = route.streamId,
+                                title = route.title,
+                                channel = route.channel,
+                                durationLabel = route.durationLabel,
+                                resolutionLabel = route.resolutionLabel,
+                                audioSpecBadge = route.audioSpecBadge,
+                                streamUrl = route.streamUrl,
+                                thumbnailUrl = route.thumbnailUrl,
+                                videoId = route.videoId,
+                                audioStreamUrl = route.audioStreamUrl,
+                                isYouTubePiped = route.isYouTubePiped
+                            )
                         }
 
                         AnalogStudioPlayerScreen(

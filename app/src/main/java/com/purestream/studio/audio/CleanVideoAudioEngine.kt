@@ -17,7 +17,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +59,12 @@ class CleanVideoAudioEngine(private val context: Context) {
     val outputManager = HighResOutputManager(context)
     val audioMeter = RealTimeAudioMeter(context)
 
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent("PureStreamStudio/1.0 (Android; Media3)")
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(15_000)
+        .setReadTimeoutMs(20_000)
+
     private val trackSelector = DefaultTrackSelector(context).apply {
         parameters = buildUponParameters()
             .setMaxAudioBitrate(Int.MAX_VALUE)
@@ -67,6 +76,7 @@ class CleanVideoAudioEngine(private val context: Context) {
     }
 
     val player: ExoPlayer = ExoPlayer.Builder(context, HiResAudioRenderersFactory(context))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
         .setTrackSelector(trackSelector)
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -147,18 +157,26 @@ class CleanVideoAudioEngine(private val context: Context) {
         }
     }
 
-    fun playStream(streamUrl: String) {
+    fun playStream(streamUrl: String, audioStreamUrl: String? = null) {
         _telemetry.value = _telemetry.value.copy(errorMessage = null, isBuffering = true)
-        val mediaItemBuilder = MediaItem.Builder().setUri(streamUrl)
-        when {
-            streamUrl.contains(".m3u8", ignoreCase = true) -> {
-                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+
+        fun buildMediaItem(url: String): MediaItem {
+            val builder = MediaItem.Builder().setUri(url)
+            if (url.contains(".m3u8", ignoreCase = true)) {
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
             }
-            streamUrl.contains(".mpd", ignoreCase = true) -> {
-                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-            }
+            return builder.build()
         }
-        player.setMediaItem(mediaItemBuilder.build())
+
+        val videoItem = buildMediaItem(streamUrl)
+        if (!audioStreamUrl.isNullOrBlank()) {
+            val videoSource = mediaSourceFactory.createMediaSource(videoItem)
+            val audioSource = mediaSourceFactory.createMediaSource(buildMediaItem(audioStreamUrl))
+            player.setMediaSource(MergingMediaSource(true, videoSource, audioSource))
+        } else {
+            player.setMediaItem(videoItem)
+        }
         player.prepare()
         player.playWhenReady = true
     }

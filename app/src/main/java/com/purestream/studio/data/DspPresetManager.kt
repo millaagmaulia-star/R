@@ -105,7 +105,7 @@ class DspPresetManager(context: Context) {
         return builtInPresets() + updated
     }
 
-    fun saveLastActiveState(
+    fun saveLastActiveProfile(
         settings: DspSettings,
         activePresetId: String?,
         sampleRateHz: Int
@@ -120,11 +120,11 @@ class DspPresetManager(context: Context) {
             loudnessGainDb = settings.loudnessGainDb,
             sampleRateHz = sampleRateHz
         )
-        prefs.edit().putString(KEY_LAST_ACTIVE_STATE, gson.toJson(session)).apply()
+        prefs.edit().putString(KEY_LAST_ACTIVE_PROFILE, gson.toJson(session)).apply()
     }
 
-    fun getLastActiveState(): PersistedDspSession {
-        val raw = prefs.getString(KEY_LAST_ACTIVE_STATE, null) ?: return PersistedDspSession()
+    fun getLastActiveProfile(): PersistedDspSession {
+        val raw = prefs.getString(KEY_LAST_ACTIVE_PROFILE, null) ?: return PersistedDspSession()
         return try {
             gson.fromJson(raw, PersistedDspSession::class.java) ?: PersistedDspSession()
         } catch (_: Throwable) {
@@ -135,7 +135,7 @@ class DspPresetManager(context: Context) {
     companion object {
         private const val PREFS_NAME = "purestream_dsp_studio_prefs"
         private const val KEY_CUSTOM_PRESETS = "custom_dsp_presets"
-        private const val KEY_LAST_ACTIVE_STATE = "last_active_dsp_state"
+        private const val KEY_LAST_ACTIVE_PROFILE = "last_active_profile"
 
         fun builtInPresets(): List<DspPreset> = listOf(
             DspPreset(
