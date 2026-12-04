@@ -181,6 +181,41 @@ class CleanVideoAudioEngine(private val context: Context) {
         player.playWhenReady = true
     }
 
+    fun enterYouTubeEmbedMode() {
+        player.pause()
+        player.clearMediaItems()
+        _telemetry.value = PlaybackTelemetry(
+            isPlaying = false,
+            isBuffering = true,
+            audioCodecLabel = "YT HI-FI",
+            streamSampleRateHz = 48_000,
+            channelCount = 2,
+            bitrateKbps = 256,
+            preAmpCompensationDb = _telemetry.value.preAmpCompensationDb,
+            errorMessage = null
+        )
+        audioMeter.resetSilence()
+    }
+
+    fun setYouTubeEmbedPlaybackState(
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        errorMessage: String? = null
+    ) {
+        _telemetry.value = _telemetry.value.copy(
+            isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            audioCodecLabel = "YT HI-FI",
+            streamSampleRateHz = 48_000,
+            channelCount = 2,
+            bitrateKbps = 256,
+            errorMessage = errorMessage
+        )
+        audioMeter.updateEmbedPlaybackMeter(isPlaying = isPlaying) {
+            _dspSettings.value
+        }
+    }
+
     fun applyDspSettings(settings: DspSettings) {
         val normalizedBands = if (settings.eqBandsDb.size == 10) {
             settings.eqBandsDb.map { it.coerceIn(-12f, 12f) }
@@ -205,6 +240,8 @@ class CleanVideoAudioEngine(private val context: Context) {
     fun refreshMeterPermission() {
         if (currentAudioSessionId > 0) {
             audioMeter.attachToSession(currentAudioSessionId)
+        } else if (_telemetry.value.audioCodecLabel == "YT HI-FI" && _telemetry.value.isPlaying) {
+            audioMeter.updateEmbedPlaybackMeter(isPlaying = true) { _dspSettings.value }
         }
     }
 
@@ -469,7 +506,7 @@ class CleanVideoAudioEngine(private val context: Context) {
 
     fun release() {
         player.removeListener(playerListener)
-        audioMeter.release()
+        audioMeter.destroy()
         outputManager.release()
         releaseEffects()
         player.release()

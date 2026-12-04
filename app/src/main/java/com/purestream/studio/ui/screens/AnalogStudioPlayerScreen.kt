@@ -1,8 +1,15 @@
 package com.purestream.studio.ui.screens
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -139,6 +146,9 @@ fun AnalogStudioPlayerScreen(
         }
     }
 
+    val isYouTubeEmbed = videoItem.videoId.isNotBlank()
+    var youtubeWebView by remember { mutableStateOf<WebView?>(null) }
+
     // Request RECORD_AUDIO once when entering studio player if not granted, for live VU metering
     LaunchedEffect(Unit) {
         if (!hasRecordAudioPermission) {
@@ -148,9 +158,13 @@ fun AnalogStudioPlayerScreen(
         }
     }
 
-    // Start streaming the selected video when screen opens or streamUrl changes
-    LaunchedEffect(videoItem.streamUrl, videoItem.audioStreamUrl) {
-        engine.playStream(videoItem.streamUrl, videoItem.audioStreamUrl)
+    // Start streaming the selected video when screen opens or video changes
+    LaunchedEffect(videoItem.videoId, videoItem.streamUrl, videoItem.audioStreamUrl) {
+        if (isYouTubeEmbed) {
+            engine.enterYouTubeEmbedMode()
+        } else {
+            engine.playStream(videoItem.streamUrl, videoItem.audioStreamUrl)
+        }
     }
 
     // Persist active DSP state automatically whenever settings or sample rate change
@@ -162,17 +176,32 @@ fun AnalogStudioPlayerScreen(
         )
     }
 
-    // Pause video cleanly on lifecycle background
-    DisposableEffect(lifecycleOwner) {
+    // Pause video cleanly on lifecycle background and clean up WebView
+    DisposableEffect(lifecycleOwner, isYouTubeEmbed) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 engine.player.pause()
+                youtubeWebView?.onPause()
+                if (isYouTubeEmbed) {
+                    engine.setYouTubeEmbedPlaybackState(isPlaying = false, isBuffering = false)
+                }
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                youtubeWebView?.onResume()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             engine.player.pause()
+            if (isYouTubeEmbed) {
+                engine.setYouTubeEmbedPlaybackState(isPlaying = false, isBuffering = false)
+            }
+            youtubeWebView?.apply {
+                stopLoading()
+                loadUrl("about:blank")
+                destroy()
+            }
+            youtubeWebView = null
         }
     }
 
@@ -264,33 +293,50 @@ fun AnalogStudioPlayerScreen(
                     }
                 }
 
-                // 16:9 Video Player Surface
+                // 16:9 Video Player Surface (Official YouTube IFrame Embed or Media3 ExoPlayer)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                         .background(Color.Black)
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                layoutParams = FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
+                    if (isYouTubeEmbed) {
+                        YouTubeEmbedPlayerView(
+                            videoId = videoItem.videoId,
+                            onWebViewReady = { webView -> youtubeWebView = webView },
+                            onStateChanged = { isPlaying, isBuffering, errorMsg ->
+                                engine.setYouTubeEmbedPlaybackState(
+                                    isPlaying = isPlaying,
+                                    isBuffering = isBuffering,
+                                    errorMessage = errorMsg
                                 )
-                                player = engine.player
-                                useController = true
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                            }
-                        },
-                        update = { view ->
-                            if (view.player !== engine.player) {
-                                view.player = engine.player
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("youtube_embed_webview")
+                        )
+                    } else {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    layoutParams = FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    player = engine.player
+                                    useController = true
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                }
+                            },
+                            update = { view ->
+                                if (view.player !== engine.player) {
+                                    view.player = engine.player
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     if (telemetry.isBuffering) {
                         Box(
@@ -332,10 +378,23 @@ fun AnalogStudioPlayerScreen(
                                 )
                                 Button(
                                     onClick = {
-                                        engine.playStream(
-                                            videoItem.streamUrl,
-                                            videoItem.audioStreamUrl
-                                        )
+                                        if (isYouTubeEmbed) {
+                                            engine.enterYouTubeEmbedMode()
+                                            youtubeWebView?.let { wv ->
+                                                wv.loadDataWithBaseURL(
+                                                    "https://www.youtube-nocookie.com",
+                                                    buildYouTubeEmbedHtml(videoItem.videoId),
+                                                    "text/html",
+                                                    "utf-8",
+                                                    null
+                                                )
+                                            }
+                                        } else {
+                                            engine.playStream(
+                                                videoItem.streamUrl,
+                                                videoItem.audioStreamUrl
+                                            )
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = StudioColors.IndicatorLedOrange,
@@ -994,3 +1053,156 @@ private fun SavePresetDialog(
         }
     )
 }
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun YouTubeEmbedPlayerView(
+    videoId: String,
+    onWebViewReady: (WebView) -> Unit,
+    onStateChanged: (isPlaying: Boolean, isBuffering: Boolean, errorMsg: String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var loadedVideoId by remember { mutableStateOf("") }
+
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(AndroidColor.BLACK)
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                }
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        // Clear buffering overlay once the embed frame finishes loading
+                        onStateChanged(true, false, null)
+                    }
+                }
+                addJavascriptInterface(
+                    YouTubePlayerJsBridge(onStateChanged = onStateChanged),
+                    "AndroidBridge"
+                )
+                onWebViewReady(this)
+            }
+        },
+        update = { webView ->
+            if (loadedVideoId != videoId && videoId.isNotBlank()) {
+                loadedVideoId = videoId
+                webView.loadDataWithBaseURL(
+                    "https://www.youtube-nocookie.com",
+                    buildYouTubeEmbedHtml(videoId),
+                    "text/html",
+                    "utf-8",
+                    null
+                )
+            }
+        },
+        modifier = modifier
+    )
+}
+
+private class YouTubePlayerJsBridge(
+    private val onStateChanged: (isPlaying: Boolean, isBuffering: Boolean, errorMsg: String?) -> Unit
+) {
+    @JavascriptInterface
+    fun onReady() {
+        onStateChanged(true, false, null)
+    }
+
+    @JavascriptInterface
+    fun onStateChange(state: Int) {
+        when (state) {
+            1 -> onStateChanged(true, false, null)   // YT.PlayerState.PLAYING
+            3 -> onStateChanged(false, true, null)   // YT.PlayerState.BUFFERING
+            2, 0 -> onStateChanged(false, false, null) // PAUSED / ENDED
+        }
+    }
+
+    @JavascriptInterface
+    fun onError(code: Int) {
+        val msg = when (code) {
+            101, 150 -> "Video owner disabled embedded playback (Code $code)"
+            100 -> "Video not found or private (Code 100)"
+            else -> "YouTube player error (Code $code)"
+        }
+        onStateChanged(false, false, msg)
+    }
+}
+
+private fun buildYouTubeEmbedHtml(rawVideoId: String): String {
+    val safeVideoId = rawVideoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+    val embedUrl =
+        "https://www.youtube-nocookie.com/embed/$safeVideoId?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=https://www.youtube-nocookie.com"
+    return """
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+          <style>
+            html, body {
+              margin: 0;
+              padding: 0;
+              width: 100%;
+              height: 100%;
+              background-color: #000000;
+              overflow: hidden;
+            }
+            iframe, #ytplayer {
+              width: 100%;
+              height: 100%;
+              border: 0;
+              display: block;
+            }
+          </style>
+        </head>
+        <body>
+          <iframe
+            id="ytplayer"
+            src="$embedUrl"
+            title="PureStream Studio Player"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen>
+          </iframe>
+          <script src="https://www.youtube.com/iframe_api"></script>
+          <script>
+            var ytPlayer;
+            function onYouTubeIframeAPIReady() {
+              try {
+                ytPlayer = new YT.Player('ytplayer', {
+                  events: {
+                    'onReady': function(event) {
+                      try {
+                        if (window.AndroidBridge) { window.AndroidBridge.onReady(); }
+                        event.target.playVideo();
+                      } catch (e) {}
+                    },
+                    'onStateChange': function(event) {
+                      try {
+                        if (window.AndroidBridge) { window.AndroidBridge.onStateChange(event.data); }
+                      } catch (e) {}
+                    },
+                    'onError': function(event) {
+                      try {
+                        if (window.AndroidBridge) { window.AndroidBridge.onError(event.data); }
+                      } catch (e) {}
+                    }
+                  }
+                });
+              } catch (e) {}
+            }
+          </script>
+        </body>
+        </html>
+    """.trimIndent()
+}
+

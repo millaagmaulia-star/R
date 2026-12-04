@@ -2,6 +2,7 @@ package com.purestream.studio.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.purestream.studio.network.CuratedYouTubeCatalog
 import com.purestream.studio.network.OpenHdStreamCatalog
 import com.purestream.studio.network.OpenYouTubeRepository
 import com.purestream.studio.network.RetrofitClient
@@ -57,12 +58,11 @@ class VideoSearchViewModel : ViewModel() {
     val resolveErrorMessage: StateFlow<String?> = _resolveErrorMessage.asStateFlow()
 
     private var fetchJob: Job? = null
-    private var resolveJob: Job? = null
 
     init {
         viewModelScope.launch {
             combine(
-                _searchQuery.debounce(450L),
+                _searchQuery.debounce(400L),
                 _selectedCategory
             ) { query, category ->
                 query.trim() to category
@@ -94,33 +94,14 @@ class VideoSearchViewModel : ViewModel() {
         item: VideoStreamItem,
         onResolved: (VideoStreamItem) -> Unit
     ) {
-        if (item.streamUrl.isNotBlank() && !item.isYouTubePiped) {
+        // Any YouTube video opens directly in the official YouTube Embed player (zero 403 errors),
+        // and open MP4/HLS streams open directly in ExoPlayer.
+        if (item.videoId.isNotBlank() || item.streamUrl.isNotBlank()) {
             onResolved(item)
             return
         }
 
-        if (_resolvingVideoId.value == item.id) return
-
-        resolveJob?.cancel()
-        resolveJob = viewModelScope.launch {
-            _resolvingVideoId.value = item.id
-            _resolveErrorMessage.value = null
-            try {
-                val resolved = OpenYouTubeRepository.getStreams(item.videoId)
-                _resolvingVideoId.value = null
-                onResolved(
-                    item.copy(
-                        streamUrl = resolved.videoUrl,
-                        audioStreamUrl = resolved.audioUrl,
-                        resolutionLabel = resolved.resolutionLabel
-                    )
-                )
-            } catch (t: Throwable) {
-                _resolvingVideoId.value = null
-                _resolveErrorMessage.value =
-                    t.localizedMessage ?: "Failed to resolve stream URL. Please try another video."
-            }
-        }
+        _resolveErrorMessage.value = "Stream URL unavailable for this item."
     }
 
     private fun fetchVideos(query: String, category: StreamCategory) {
@@ -136,32 +117,27 @@ class VideoSearchViewModel : ViewModel() {
                 }
             }.trim()
 
-            // Primary: Zero-key YouTube Search & Indonesian Trending via Piped multi-instance repository
-            val pipedResult = runCatching {
+            // Primary: Zero-key YouTube Search (ytInitialData / AllOrigins / Piped / Curated)
+            val ytVideos = runCatching {
                 if (combinedQuery.isEmpty()) {
                     OpenYouTubeRepository.getTrending(region = "ID")
                 } else {
                     OpenYouTubeRepository.search(combinedQuery)
                 }
+            }.getOrElse { emptyList() }
+
+            if (ytVideos.isNotEmpty()) {
+                _uiState.value = VideoSearchUiState.Success(ytVideos)
+                return@launch
             }
 
-            pipedResult.getOrNull()?.let { ytVideos ->
-                if (ytVideos.isNotEmpty()) {
-                    _uiState.value = VideoSearchUiState.Success(ytVideos)
-                    return@launch
-                }
+            // Secondary fallback: Open media + curated playable YouTube videos (never blank)
+            val openFallback = fetchOpenMediaFallback(query, combinedQuery, category)
+            val curated = CuratedYouTubeCatalog.searchOrFallback(query, category.searchSuffix)
+            val merged = (curated + openFallback).distinctBy {
+                it.videoId.ifBlank { it.streamUrl }
             }
-
-            // Secondary resilient fallback (Internet Archive MP4 + Wikimedia Commons + Open HD streams)
-            val fallbackVideos = fetchOpenMediaFallback(query, combinedQuery, category)
-            if (fallbackVideos.isNotEmpty() || query.isNotBlank()) {
-                _uiState.value = VideoSearchUiState.Success(fallbackVideos)
-            } else {
-                _uiState.value = VideoSearchUiState.Error(
-                    message = pipedResult.exceptionOrNull()?.localizedMessage
-                        ?: "Unable to load online streams. Check your network connection and retry."
-                )
-            }
+            _uiState.value = VideoSearchUiState.Success(merged)
         }
     }
 
@@ -176,7 +152,7 @@ class VideoSearchViewModel : ViewModel() {
             try {
                 val safeTerm = searchTerm.replace("\"", "").replace(":", " ").trim()
                 val iaQuery = "mediatype:movies AND (format:h.264 OR format:MPEG4) AND ($safeTerm)"
-                val searchResp = archiveService.searchVideos(query = iaQuery, rows = 5)
+                val searchResp = archiveService.searchVideos(query = iaQuery, rows = 4)
                 searchResp.response?.docs.orEmpty().map { doc ->
                     async {
                         try {
@@ -196,7 +172,7 @@ class VideoSearchViewModel : ViewModel() {
             try {
                 val response = wikimediaService.searchVideos(
                     searchQuery = "filetype:video $searchTerm",
-                    limit = 12
+                    limit = 8
                 )
                 response.query?.pages?.values
                     ?.mapNotNull { it.toVideoStreamItem() }
@@ -210,17 +186,13 @@ class VideoSearchViewModel : ViewModel() {
         val archiveResults = archiveDeferred.await()
         val wikimediaResults = wikimediaDeferred.await()
 
-        val matchingFeatured = if (rawQuery.isBlank() && category == StreamCategory.SEMUA) {
+        val featured = if (rawQuery.isBlank() && category == StreamCategory.SEMUA) {
             OpenHdStreamCatalog.featured
         } else {
-            OpenHdStreamCatalog.featured.filter { item ->
-                rawQuery.isBlank() ||
-                    item.title.contains(rawQuery, ignoreCase = true) ||
-                    item.channel.contains(rawQuery, ignoreCase = true)
-            }
+            emptyList()
         }
 
-        (archiveResults + wikimediaResults + matchingFeatured).distinctBy {
+        (archiveResults + wikimediaResults + featured).distinctBy {
             it.videoId.ifBlank { it.streamUrl }
         }
     }

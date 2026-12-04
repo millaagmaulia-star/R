@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -398,30 +397,24 @@ fun HomeSearchScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(32.dp),
+                                    .padding(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                Button(
+                                    onClick = searchViewModel::retry,
+                                    modifier = Modifier.testTag("retry_empty_button"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = StudioColors.IndicatorLedOrange,
+                                        contentColor = Color.Black
+                                    )
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.VideoLibrary,
+                                        imageVector = Icons.Filled.Refresh,
                                         contentDescription = null,
-                                        tint = StudioColors.TextMuted,
-                                        modifier = Modifier.size(48.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Text(
-                                        text = "No matching HD streams found",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = StudioColors.TextPrimary
-                                    )
-                                    Text(
-                                        text = "Try another search keyword or switch categories.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = StudioColors.TextSecondary,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Load YouTube Videos", fontWeight = FontWeight.Bold)
                                 }
                             }
                         } else {
