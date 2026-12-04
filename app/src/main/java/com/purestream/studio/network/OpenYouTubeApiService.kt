@@ -30,9 +30,7 @@ data class PipedStreamItem(
     val thumbnail: String = "",
     val uploaderName: String? = null,
     val uploader: String? = null,
-    val duration: Long = 0L,
-    val views: Long = 0L,
-    val uploadedDate: String? = null
+    val duration: Long = 0L
 ) {
     fun extractVideoId(): String {
         val raw = url.trim()
@@ -75,47 +73,15 @@ data class PipedStreamItem(
             title = title.ifBlank { "Video $videoId" },
             channel = channelName,
             durationLabel = durationLabel,
-            resolutionLabel = "YT HD",
+            resolutionLabel = if (durationLabel == "LIVE") "YT LIVE" else "YT HD",
             audioSpecBadge = "24-BIT DSP",
             streamUrl = "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&modestbranding=1&playsinline=1",
             thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-            videoId = videoId,
-            audioStreamUrl = null,
-            isYouTubePiped = true
+            sourceLabel = "YOUTUBE",
+            videoId = videoId
         )
     }
 }
-
-data class PipedStreamsResponse(
-    val title: String? = null,
-    val uploader: String? = null,
-    val uploaderName: String? = null,
-    val duration: Long = 0L,
-    val thumbnailUrl: String? = null,
-    val hls: String? = null,
-    val dash: String? = null,
-    @SerializedName("videoStreams") val videoStreams: List<PipedMediaStream> = emptyList(),
-    @SerializedName("audioStreams") val audioStreams: List<PipedMediaStream> = emptyList()
-)
-
-data class PipedMediaStream(
-    val url: String? = null,
-    val format: String? = null,
-    val quality: String? = null,
-    val mimeType: String? = null,
-    val codec: String? = null,
-    val bitrate: Int = 0,
-    val width: Int = 0,
-    val height: Int = 0,
-    val fps: Int = 0,
-    val videoOnly: Boolean = false
-)
-
-data class ResolvedStreamResult(
-    val videoUrl: String,
-    val audioUrl: String? = null,
-    val resolutionLabel: String = "HD"
-)
 
 interface OpenYouTubeApiService {
 
@@ -131,16 +97,11 @@ interface OpenYouTubeApiService {
         @Url fullUrl: String,
         @Query("region") region: String = "ID"
     ): List<PipedStreamItem>
-
-    @GET
-    suspend fun getStreams(
-        @Url fullUrl: String
-    ): PipedStreamsResponse
 }
 
 /**
- * Curated fallback catalog of real, verified embeddable YouTube video IDs so that
- * search and home feeds always display playable YouTube content even if proxies throttle.
+ * Curated fallback catalog of real, verified embeddable YouTube video IDs so YouTube
+ * search and home feeds always stay playable even if public endpoints rate-limit.
  */
 object CuratedYouTubeCatalog {
 
@@ -164,9 +125,8 @@ object CuratedYouTubeCatalog {
         audioSpecBadge = "24-BIT DSP",
         streamUrl = "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&modestbranding=1&playsinline=1",
         thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-        videoId = videoId,
-        audioStreamUrl = null,
-        isYouTubePiped = true
+        sourceLabel = "YOUTUBE",
+        videoId = videoId
     )
 
     private val entries: List<TaggedVideo> = listOf(
@@ -199,16 +159,6 @@ object CuratedYouTubeCatalog {
                 resolutionLabel = "4K 60FPS"
             ),
             tags = "teknologi animation 4k 60fps mastering studio audio video"
-        ),
-        TaggedVideo(
-            ytItem(
-                videoId = "M7lc1UVf-VE",
-                title = "YouTube Studio Broadcast Reference Stream",
-                channel = "YouTube Developers",
-                durationLabel = "22:01",
-                resolutionLabel = "YT HD"
-            ),
-            tags = "teknologi studio reference audio test hifi broadcast"
         ),
         TaggedVideo(
             ytItem(
@@ -249,22 +199,25 @@ object CuratedYouTubeCatalog {
                 resolutionLabel = "YT 1080P"
             ),
             tags = "konser concert live acoustic musik stage vocal"
+        ),
+        TaggedVideo(
+            ytItem(
+                videoId = "M7lc1UVf-VE",
+                title = "YouTube Studio Broadcast Reference Stream",
+                channel = "YouTube Developers",
+                durationLabel = "22:01",
+                resolutionLabel = "YT HD"
+            ),
+            tags = "teknologi studio reference audio test hifi broadcast"
         )
     )
 
     val defaultList: List<VideoStreamItem> = entries.map { it.item }
 
-    fun searchOrFallback(query: String, categoryTags: String?): List<VideoStreamItem> {
-        val terms = buildList {
-            query.lowercase(Locale.ROOT)
-                .split(Regex("\\s+"))
-                .filter { it.isNotBlank() }
-                .let(::addAll)
-            categoryTags?.lowercase(Locale.ROOT)
-                ?.split(Regex("\\s+"))
-                ?.filter { it.isNotBlank() }
-                ?.let(::addAll)
-        }
+    fun searchOrFallback(query: String): List<VideoStreamItem> {
+        val terms = query.lowercase(Locale.ROOT)
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
         if (terms.isEmpty()) return defaultList
 
         val matched = entries.filter { entry ->
@@ -282,10 +235,10 @@ object CuratedYouTubeCatalog {
 
 /**
  * Multi-tier zero-key YouTube Search & Trending repository:
- * 1. Direct YouTube search HTML (`ytInitialData` JSON extraction via OkHttp, no API key needed)
- * 2. CORS/Proxy fallback (`api.allorigins.win/raw?url=...`) with `ytInitialData` extraction
+ * 1. Direct YouTube search HTML (`ytInitialData` JSON extraction via OkHttp)
+ * 2. AllOrigins proxy fallback (`api.allorigins.win/get?url=...`) with `ytInitialData` extraction
  * 3. Public Piped API multi-instance fallback
- * 4. Curated verified YouTube video IDs so results are never empty
+ * 4. Curated verified embeddable YouTube video IDs
  */
 object OpenYouTubeRepository {
 
@@ -338,12 +291,10 @@ object OpenYouTubeRepository {
     }
 
     suspend fun getTrending(region: String = "ID"): List<VideoStreamItem> {
-        // Tier 1: Direct YouTube Trending / Indonesian Music HTML ytInitialData
-        val ytUrl = "https://www.youtube.com/results?search_query=musik+karaoke+indonesia+hits&hl=id&gl=$region"
+        val ytUrl = "https://www.youtube.com/results?search_query=musik+konser+live+indonesia&hl=id&gl=$region"
         val directResults = fetchAndParseYouTubeHtml(ytUrl)
         if (directResults.isNotEmpty()) return directResults
 
-        // Tier 2: Public Piped trending instances
         for ((idx, baseUrl) in orderedInstances()) {
             try {
                 val rawList = apiService.getTrending(
@@ -359,7 +310,6 @@ object OpenYouTubeRepository {
             }
         }
 
-        // Tier 3: Proxy fallback via AllOrigins
         val proxyResults = fetchViaAllOrigins(ytUrl)
         if (proxyResults.isNotEmpty()) return proxyResults
 
@@ -372,15 +322,12 @@ object OpenYouTubeRepository {
         }
         val ytSearchUrl = "https://www.youtube.com/results?search_query=$encoded&hl=id&gl=ID"
 
-        // Tier 1: Direct YouTube Search ytInitialData parsing (fast & zero API key)
         val directResults = fetchAndParseYouTubeHtml(ytSearchUrl)
         if (directResults.isNotEmpty()) return directResults
 
-        // Tier 2: AllOrigins CORS-enabled proxy endpoint + ytInitialData parsing
         val proxyResults = fetchViaAllOrigins(ytSearchUrl)
         if (proxyResults.isNotEmpty()) return proxyResults
 
-        // Tier 3: Piped API multi-instance fallback
         for ((idx, baseUrl) in orderedInstances()) {
             try {
                 val resp = apiService.search(
@@ -397,25 +344,7 @@ object OpenYouTubeRepository {
             }
         }
 
-        // Tier 4: YouTube Suggest Queries + Curated Playable Video Fallback (never blank)
-        return CuratedYouTubeCatalog.searchOrFallback(query, null)
-    }
-
-    suspend fun getStreams(videoId: String): ResolvedStreamResult {
-        var lastError: Throwable? = null
-        for ((idx, baseUrl) in orderedInstances()) {
-            try {
-                val resp = apiService.getStreams(fullUrl = "${baseUrl}streams/$videoId")
-                val resolved = selectBestStreams(resp)
-                if (resolved != null) {
-                    preferredInstanceIndex = idx
-                    return resolved
-                }
-            } catch (t: Throwable) {
-                lastError = t
-            }
-        }
-        throw lastError ?: IllegalStateException("No playable stream found for $videoId")
+        return CuratedYouTubeCatalog.searchOrFallback(query)
     }
 
     private suspend fun fetchAndParseYouTubeHtml(url: String): List<VideoStreamItem> =
@@ -536,7 +465,7 @@ object OpenYouTubeRepository {
         out: MutableList<VideoStreamItem>,
         seenIds: MutableSet<String>
     ) {
-        if (element == null || element.isJsonNull || out.size >= 30) return
+        if (element == null || element.isJsonNull || out.size >= 25) return
         if (element.isJsonObject) {
             val obj = element.asJsonObject
             val rendererObj = (obj.get("videoRenderer")
@@ -551,12 +480,12 @@ object OpenYouTubeRepository {
             }
             for ((_, value) in obj.entrySet()) {
                 collectVideoRenderers(value, out, seenIds)
-                if (out.size >= 30) break
+                if (out.size >= 25) break
             }
         } else if (element.isJsonArray) {
             for (child in element.asJsonArray) {
                 collectVideoRenderers(child, out, seenIds)
-                if (out.size >= 30) break
+                if (out.size >= 25) break
             }
         }
     }
@@ -582,9 +511,8 @@ object OpenYouTubeRepository {
             audioSpecBadge = "24-BIT DSP",
             streamUrl = "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&modestbranding=1&playsinline=1",
             thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-            videoId = videoId,
-            audioStreamUrl = null,
-            isYouTubePiped = true
+            sourceLabel = "YOUTUBE",
+            videoId = videoId
         )
     }
 
@@ -603,78 +531,5 @@ object OpenYouTubeRepository {
                 }
             }
         }.trim()
-    }
-
-    private fun selectBestStreams(resp: PipedStreamsResponse): ResolvedStreamResult? {
-        val hlsUrl = resp.hls?.trim()?.takeIf { it.isNotEmpty() }
-        if (hlsUrl != null) {
-            return ResolvedStreamResult(
-                videoUrl = normalizeHttpsUrl(hlsUrl),
-                audioUrl = null,
-                resolutionLabel = "HLS HD"
-            )
-        }
-
-        val bestAudio = resp.audioStreams
-            .filter { !it.url.isNullOrBlank() }
-            .sortedWith(
-                compareByDescending<PipedMediaStream> {
-                    it.mimeType?.contains("mp4", ignoreCase = true) == true ||
-                        it.format.equals("M4A", ignoreCase = true)
-                }.thenByDescending { it.bitrate }
-            )
-            .firstOrNull()
-
-        val bestVideoOnly = resp.videoStreams
-            .filter { !it.url.isNullOrBlank() && it.videoOnly }
-            .sortedWith(
-                compareByDescending<PipedMediaStream> {
-                    it.mimeType?.contains("mp4", ignoreCase = true) == true ||
-                        it.format.equals("MPEG_4", ignoreCase = true)
-                }.thenByDescending {
-                    val h = it.height
-                    if (h in 360..1080) h else 0
-                }.thenByDescending { it.bitrate }
-            )
-            .firstOrNull()
-
-        if (bestVideoOnly?.url != null && bestAudio?.url != null) {
-            val qLabel = bestVideoOnly.quality?.takeIf { it.isNotBlank() }
-                ?: if (bestVideoOnly.height > 0) "${bestVideoOnly.height}p" else "HD"
-            return ResolvedStreamResult(
-                videoUrl = normalizeHttpsUrl(bestVideoOnly.url),
-                audioUrl = normalizeHttpsUrl(bestAudio.url),
-                resolutionLabel = qLabel
-            )
-        }
-
-        val bestMuxed = resp.videoStreams
-            .filter { !it.url.isNullOrBlank() && !it.videoOnly }
-            .sortedWith(
-                compareByDescending<PipedMediaStream> {
-                    it.mimeType?.contains("mp4", ignoreCase = true) == true
-                }.thenByDescending { it.height }
-                    .thenByDescending { it.bitrate }
-            )
-            .firstOrNull()
-
-        if (bestMuxed?.url != null) {
-            val qLabel = bestMuxed.quality?.takeIf { it.isNotBlank() } ?: "HD"
-            return ResolvedStreamResult(
-                videoUrl = normalizeHttpsUrl(bestMuxed.url),
-                audioUrl = null,
-                resolutionLabel = qLabel
-            )
-        }
-
-        if (bestAudio?.url != null) {
-            return ResolvedStreamResult(
-                videoUrl = normalizeHttpsUrl(bestAudio.url),
-                audioUrl = null,
-                resolutionLabel = "AUDIO"
-            )
-        }
-
-        return null
     }
 }

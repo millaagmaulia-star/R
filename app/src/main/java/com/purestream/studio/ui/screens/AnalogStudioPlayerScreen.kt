@@ -1,8 +1,6 @@
 package com.purestream.studio.ui.screens
 
-import android.Manifest
 import android.annotation.SuppressLint
-import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -12,8 +10,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -42,9 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,7 +71,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -82,7 +78,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -94,10 +89,10 @@ import com.example.R
 import com.purestream.studio.audio.CleanVideoAudioEngine
 import com.purestream.studio.audio.DspSettings
 import com.purestream.studio.data.DspPresetManager
+import com.purestream.studio.data.UserLibraryManager
 import com.purestream.studio.network.VideoStreamItem
 import com.purestream.studio.ui.theme.AnalogRotaryKnob
 import com.purestream.studio.ui.theme.BrushedTitaniumPanel
-import com.purestream.studio.ui.theme.DualAnalogVuMeter
 import com.purestream.studio.ui.theme.HiResLedBadge
 import com.purestream.studio.ui.theme.StatusLedDot
 import com.purestream.studio.ui.theme.StudioColors
@@ -111,16 +106,19 @@ fun AnalogStudioPlayerScreen(
     videoItem: VideoStreamItem,
     engine: CleanVideoAudioEngine,
     presetManager: DspPresetManager,
+    userLibraryManager: UserLibraryManager,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val dspSettings by engine.dspSettings.collectAsStateWithLifecycle()
     val outputSpec by engine.outputManager.outputSpec.collectAsStateWithLifecycle()
     val telemetry by engine.telemetry.collectAsStateWithLifecycle()
-    val vuLevels by engine.audioMeter.levels.collectAsStateWithLifecycle()
+    val favorites by userLibraryManager.favorites.collectAsStateWithLifecycle()
+    val isFavorite = remember(favorites, videoItem.id) {
+        favorites.any { it.id == videoItem.id }
+    }
 
     var presets by remember { mutableStateOf(presetManager.getAllPresets()) }
     var activePresetId by remember {
@@ -128,42 +126,16 @@ fun AnalogStudioPlayerScreen(
     }
     var showSavePresetDialog by remember { mutableStateOf(false) }
 
-    var hasRecordAudioPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-
-    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasRecordAudioPermission = granted
-        if (granted) {
-            engine.refreshMeterPermission()
-        }
-    }
-
     val isYouTubeEmbed = videoItem.videoId.isNotBlank()
     var youtubeWebView by remember { mutableStateOf<WebView?>(null) }
 
-    // Request RECORD_AUDIO once when entering studio player if not granted, for live VU metering
-    LaunchedEffect(Unit) {
-        if (!hasRecordAudioPermission) {
-            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        } else {
-            engine.refreshMeterPermission()
-        }
-    }
-
-    // Start streaming the selected video when screen opens or video changes
-    LaunchedEffect(videoItem.videoId, videoItem.streamUrl, videoItem.audioStreamUrl) {
+    // Record watch history & start streaming directly in YouTube WebView or Media3 ExoPlayer
+    LaunchedEffect(videoItem.videoId, videoItem.streamUrl) {
+        userLibraryManager.recordWatchHistory(videoItem)
         if (isYouTubeEmbed) {
             engine.enterYouTubeEmbedMode()
         } else {
-            engine.playStream(videoItem.streamUrl, videoItem.audioStreamUrl)
+            engine.playStream(videoItem.streamUrl)
         }
     }
 
@@ -176,7 +148,7 @@ fun AnalogStudioPlayerScreen(
         )
     }
 
-    // Pause video cleanly on lifecycle background and clean up WebView
+    // Pause playback cleanly on lifecycle background and clean up WebView
     DisposableEffect(lifecycleOwner, isYouTubeEmbed) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
@@ -231,7 +203,7 @@ fun AnalogStudioPlayerScreen(
                     .fillMaxSize()
                     .statusBarsPadding()
             ) {
-                // Top Studio Navigation Bar
+                // Top Studio Navigation Bar with Favorite Heart Toggle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -279,6 +251,21 @@ fun AnalogStudioPlayerScreen(
                         )
                     }
 
+                    IconButton(
+                        onClick = { userLibraryManager.toggleFavorite(videoItem) },
+                        modifier = Modifier.testTag("player_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) {
+                                Icons.Filled.Favorite
+                            } else {
+                                Icons.Outlined.FavoriteBorder
+                            },
+                            contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
+                            tint = if (isFavorite) StudioColors.PeakRed else StudioColors.TextSecondary
+                        )
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = StudioColors.ConsoleChassis,
@@ -303,7 +290,7 @@ fun AnalogStudioPlayerScreen(
                     if (isYouTubeEmbed) {
                         YouTubeEmbedPlayerView(
                             videoId = videoItem.videoId,
-                            onWebViewReady = { webView -> youtubeWebView = webView },
+                            onWebViewReady = { wv -> youtubeWebView = wv },
                             onStateChanged = { isPlaying, isBuffering, errorMsg ->
                                 engine.setYouTubeEmbedPlaybackState(
                                     isPlaying = isPlaying,
@@ -380,20 +367,15 @@ fun AnalogStudioPlayerScreen(
                                     onClick = {
                                         if (isYouTubeEmbed) {
                                             engine.enterYouTubeEmbedMode()
-                                            youtubeWebView?.let { wv ->
-                                                wv.loadDataWithBaseURL(
-                                                    "https://www.youtube-nocookie.com",
-                                                    buildYouTubeEmbedHtml(videoItem.videoId),
-                                                    "text/html",
-                                                    "utf-8",
-                                                    null
-                                                )
-                                            }
-                                        } else {
-                                            engine.playStream(
-                                                videoItem.streamUrl,
-                                                videoItem.audioStreamUrl
+                                            youtubeWebView?.loadDataWithBaseURL(
+                                                "https://www.youtube-nocookie.com",
+                                                buildYouTubeEmbedHtml(videoItem.videoId),
+                                                "text/html",
+                                                "utf-8",
+                                                null
                                             )
+                                        } else {
+                                            engine.playStream(videoItem.streamUrl)
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(
@@ -414,7 +396,7 @@ fun AnalogStudioPlayerScreen(
                     }
                 }
 
-                // Scrollable Analog Hi-Fi DSP Console
+                // Compact Scrollable Analog Hi-Fi DSP Console (No VU Meter / Mic Permission Needed)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -432,67 +414,63 @@ fun AnalogStudioPlayerScreen(
                         .navigationBarsPadding(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // 1. Master DSP Bypass Header + Pre-Amp Headroom Readout
+                    // 1. Master DSP Bypass Header + Bright Green 24-Bit Float Active Badge
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    StatusLedDot(
-                                        isLit = !dspSettings.isBypassed,
-                                        litColor = StudioColors.IndicatorLedOrange
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.dsp_console_title),
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = StudioColors.TextPrimary
-                                    )
-                                }
-                                Text(
-                                    text = if (dspSettings.isBypassed) {
-                                        "BYPASSED • UNITY GAIN (0.0 dB)"
-                                    } else {
-                                        String.format(
-                                            Locale.US,
-                                            "PRE-AMP HEADROOM: %+.1f dB • BRICKWALL -1.0 dB",
-                                            telemetry.preAmpCompensationDb
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (dspSettings.isBypassed) {
-                                        StudioColors.TextMuted
-                                    } else {
-                                        StudioColors.WarmAmberGlow
-                                    }
-                                )
-                            }
-
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (dspSettings.isBypassed) "BYPASS" else "ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall,
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
                                     color = if (dspSettings.isBypassed) {
-                                        StudioColors.TextMuted
+                                        StudioColors.RecessedWell
                                     } else {
-                                        StudioColors.IndicatorLedOrange
+                                        StudioColors.DacLockEmerald.copy(alpha = 0.16f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (dspSettings.isBypassed) {
+                                            StudioColors.MetalBezel
+                                        } else {
+                                            StudioColors.DacLockEmerald
+                                        }
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        StatusLedDot(
+                                            isLit = !dspSettings.isBypassed,
+                                            litColor = StudioColors.DacLockEmerald,
+                                            size = 8.dp
+                                        )
+                                        Text(
+                                            text = if (dspSettings.isBypassed) {
+                                                "DSP ENGINE: BYPASSED"
+                                            } else {
+                                                stringResource(R.string.dsp_active_label)
+                                            },
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = if (dspSettings.isBypassed) {
+                                                StudioColors.TextMuted
+                                            } else {
+                                                StudioColors.DacLockEmerald
+                                            }
+                                        )
                                     }
-                                )
+                                }
+
                                 Switch(
                                     checked = !dspSettings.isBypassed,
                                     onCheckedChange = { active ->
@@ -503,15 +481,33 @@ fun AnalogStudioPlayerScreen(
                                     },
                                     modifier = Modifier.testTag("dsp_bypass_switch"),
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = StudioColors.WarmAmberGlow,
-                                        checkedTrackColor = Color(0xFF47300F),
-                                        checkedBorderColor = StudioColors.IndicatorLedOrange,
+                                        checkedThumbColor = StudioColors.DacLockEmerald,
+                                        checkedTrackColor = Color(0xFF0D3B2B),
+                                        checkedBorderColor = StudioColors.DacLockEmerald,
                                         uncheckedThumbColor = StudioColors.TextSecondary,
                                         uncheckedTrackColor = StudioColors.RecessedWell,
                                         uncheckedBorderColor = StudioColors.MetalHighlight
                                     )
                                 )
                             }
+
+                            Text(
+                                text = if (dspSettings.isBypassed) {
+                                    "UNITY GAIN (0.0 dB) • ORIGINAL STREAM AUDIO"
+                                } else {
+                                    String.format(
+                                        Locale.US,
+                                        "AUTO PRE-AMP: %+.1f dB • BRICKWALL LIMITER -1.5 dB (20:1)",
+                                        telemetry.preAmpCompensationDb
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (dspSettings.isBypassed) {
+                                    StudioColors.TextMuted
+                                } else {
+                                    StudioColors.WarmAmberGlow
+                                }
+                            )
                         }
                     }
 
@@ -681,61 +677,7 @@ fun AnalogStudioPlayerScreen(
                         }
                     }
 
-                    // 3. Dual Real-Time Analog VU Meter + Graceful Permission Prompt
-                    DualAnalogVuMeter(
-                        levels = vuLevels,
-                        isBypassed = dspSettings.isBypassed
-                    )
-
-                    if (!hasRecordAudioPermission) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF2B200F),
-                            border = BorderStroke(1.dp, StudioColors.IndicatorLedOrange.copy(alpha = 0.6f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Mic,
-                                    contentDescription = null,
-                                    tint = StudioColors.WarmAmberGlow
-                                )
-                                Text(
-                                    text = stringResource(R.string.vu_permission_rationale),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                                    color = StudioColors.TextPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Button(
-                                    onClick = {
-                                        recordAudioPermissionLauncher.launch(
-                                            Manifest.permission.RECORD_AUDIO
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("grant_vu_permission_button"),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = StudioColors.IndicatorLedOrange,
-                                        contentColor = Color.Black
-                                    )
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.vu_permission_grant),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. 24-Bit Hi-Res DAC Status & Sample Rate Selector
+                    // 3. 24-Bit Hi-Res DAC Status & Sample Rate Selector (48kHz / 96kHz / 192kHz)
                     HiResLedBadge(
                         outputSpec = outputSpec,
                         onSelectSampleRate = { rateHz ->
@@ -743,7 +685,7 @@ fun AnalogStudioPlayerScreen(
                         }
                     )
 
-                    // 5. Dual Metallic Rotary Knobs (Sub-Bass Boost & 3D Soundstage Virtualizer)
+                    // 4. Dual Metallic Rotary Knobs (Sub-Bass 0..14dB & 3D Soundstage 0..100%)
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
@@ -754,7 +696,7 @@ fun AnalogStudioPlayerScreen(
                             AnalogRotaryKnob(
                                 label = stringResource(R.string.sub_bass_label),
                                 value = dspSettings.subBassBoostDb,
-                                valueRange = 0f..12f,
+                                valueRange = 0f..14f,
                                 formattedValue = String.format(
                                     Locale.US,
                                     "+%.1f dB",
@@ -792,13 +734,12 @@ fun AnalogStudioPlayerScreen(
                         }
                     }
 
-                    // 6. Noise Gate & Clarity Loudness Sliders
+                    // 5. Noise Gate & Clarity Loudness Sliders
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Noise Gate (-80 dB to -20 dB)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -841,14 +782,13 @@ fun AnalogStudioPlayerScreen(
                                 )
                             )
 
-                            // Clarity Loudness Enhancer (0 dB to +6 dB)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${stringResource(R.string.loudness_label)} (LOUDNESS)",
+                                    text = "${stringResource(R.string.loudness_label)} (3.5kHz CLARITY)",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = StudioColors.TextSecondary
                                 )
@@ -887,7 +827,7 @@ fun AnalogStudioPlayerScreen(
                         }
                     }
 
-                    // 7. 10-Band Vertical Studio Faders (31Hz .. 16kHz)
+                    // 6. 10-Band Vertical Studio Faders (31Hz .. 16kHz)
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -1084,7 +1024,6 @@ private fun YouTubeEmbedPlayerView(
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
-                        // Clear buffering overlay once the embed frame finishes loading
                         onStateChanged(true, false, null)
                     }
                 }
@@ -1122,9 +1061,9 @@ private class YouTubePlayerJsBridge(
     @JavascriptInterface
     fun onStateChange(state: Int) {
         when (state) {
-            1 -> onStateChanged(true, false, null)   // YT.PlayerState.PLAYING
-            3 -> onStateChanged(false, true, null)   // YT.PlayerState.BUFFERING
-            2, 0 -> onStateChanged(false, false, null) // PAUSED / ENDED
+            1 -> onStateChanged(true, false, null)
+            3 -> onStateChanged(false, true, null)
+            2, 0 -> onStateChanged(false, false, null)
         }
     }
 
@@ -1169,7 +1108,7 @@ private fun buildYouTubeEmbedHtml(rawVideoId: String): String {
           <iframe
             id="ytplayer"
             src="$embedUrl"
-            title="PureStream Studio Player"
+            title="RSPstream Player"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowfullscreen>
           </iframe>

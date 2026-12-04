@@ -22,12 +22,12 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-enum class StreamCategory(val label: String, val searchSuffix: String?) {
+enum class StreamCategory(val label: String, val queryTerm: String?) {
     SEMUA("Semua", null),
-    MUSIK("Musik", "musik live acoustic"),
-    KONSER("Konser", "live concert full"),
-    ALAM("Alam", "4k nature relax"),
-    TEKNOLOGI("Teknologi", "audio hifi review")
+    MUSIK("Musik", "acoustic music live"),
+    KONSER("Konser", "concert live music"),
+    ALAM("Alam", "nature 4k relax"),
+    TEKNOLOGI("Teknologi", "audio studio synthesizer")
 }
 
 sealed interface VideoSearchUiState {
@@ -39,8 +39,8 @@ sealed interface VideoSearchUiState {
 @OptIn(FlowPreview::class)
 class VideoSearchViewModel : ViewModel() {
 
-    private val wikimediaService = RetrofitClient.wikimediaVideoApiService
     private val archiveService = RetrofitClient.internetArchiveApiService
+    private val wikimediaService = RetrofitClient.wikimediaVideoApiService
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -51,25 +51,30 @@ class VideoSearchViewModel : ViewModel() {
     private val _uiState = MutableStateFlow<VideoSearchUiState>(VideoSearchUiState.Loading)
     val uiState: StateFlow<VideoSearchUiState> = _uiState.asStateFlow()
 
-    private val _resolvingVideoId = MutableStateFlow<String?>(null)
-    val resolvingVideoId: StateFlow<String?> = _resolvingVideoId.asStateFlow()
+    private val _isLoadingMore = MutableStateFlow(false)
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
 
-    private val _resolveErrorMessage = MutableStateFlow<String?>(null)
-    val resolveErrorMessage: StateFlow<String?> = _resolveErrorMessage.asStateFlow()
+    private val _canLoadMore = MutableStateFlow(true)
+    val canLoadMore: StateFlow<Boolean> = _canLoadMore.asStateFlow()
 
     private var fetchJob: Job? = null
+    private var loadMoreJob: Job? = null
+
+    private var currentArchivePage: Int = 1
+    private var currentWikimediaOffset: Int = 0
+    private var activeSearchTerm: String = ""
 
     init {
         viewModelScope.launch {
             combine(
-                _searchQuery.debounce(400L),
+                _searchQuery.debounce(450L),
                 _selectedCategory
             ) { query, category ->
                 query.trim() to category
             }
                 .distinctUntilChanged()
                 .collectLatest { (query, category) ->
-                    fetchVideos(query, category)
+                    resetAndFetch(query, category)
                 }
         }
     }
@@ -82,82 +87,125 @@ class VideoSearchViewModel : ViewModel() {
         _selectedCategory.value = category
     }
 
-    fun clearResolveError() {
-        _resolveErrorMessage.value = null
-    }
-
     fun retry() {
-        fetchVideos(_searchQuery.value.trim(), _selectedCategory.value)
+        resetAndFetch(_searchQuery.value.trim(), _selectedCategory.value)
     }
 
-    fun resolveAndSelectVideo(
-        item: VideoStreamItem,
-        onResolved: (VideoStreamItem) -> Unit
-    ) {
-        // Any YouTube video opens directly in the official YouTube Embed player (zero 403 errors),
-        // and open MP4/HLS streams open directly in ExoPlayer.
-        if (item.videoId.isNotBlank() || item.streamUrl.isNotBlank()) {
-            onResolved(item)
-            return
+    fun loadMore() {
+        if (_isLoadingMore.value || !_canLoadMore.value) return
+        val currentVideos = (_uiState.value as? VideoSearchUiState.Success)?.videos ?: return
+
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            _isLoadingMore.value = true
+            val nextPage = currentArchivePage + 1
+            val nextWmOffset = currentWikimediaOffset + 15
+
+            val nextBatch = fetchPage(
+                rawQuery = activeSearchTerm,
+                archivePage = nextPage,
+                wikimediaOffset = nextWmOffset
+            )
+
+            currentArchivePage = nextPage
+            currentWikimediaOffset = nextWmOffset
+
+            if (nextBatch.isEmpty()) {
+                _canLoadMore.value = false
+            } else {
+                val merged = (currentVideos + nextBatch).distinctBy {
+                    it.videoId.ifBlank { it.streamUrl }
+                }
+                _canLoadMore.value = merged.size > currentVideos.size
+                _uiState.value = VideoSearchUiState.Success(merged)
+            }
+            _isLoadingMore.value = false
         }
-
-        _resolveErrorMessage.value = "Stream URL unavailable for this item."
     }
 
-    private fun fetchVideos(query: String, category: StreamCategory) {
+    private fun resetAndFetch(query: String, category: StreamCategory) {
         fetchJob?.cancel()
+        loadMoreJob?.cancel()
+        _isLoadingMore.value = false
+
         fetchJob = viewModelScope.launch {
             _uiState.value = VideoSearchUiState.Loading
+            currentArchivePage = 1
+            currentWikimediaOffset = 0
+            _canLoadMore.value = true
 
             val combinedQuery = buildString {
                 if (query.isNotEmpty()) append(query)
-                if (category.searchSuffix != null) {
+                if (category.queryTerm != null) {
                     if (isNotEmpty()) append(" ")
-                    append(category.searchSuffix)
+                    append(category.queryTerm)
                 }
             }.trim()
 
-            // Primary: Zero-key YouTube Search (ytInitialData / AllOrigins / Piped / Curated)
-            val ytVideos = runCatching {
-                if (combinedQuery.isEmpty()) {
-                    OpenYouTubeRepository.getTrending(region = "ID")
-                } else {
-                    OpenYouTubeRepository.search(combinedQuery)
-                }
-            }.getOrElse { emptyList() }
+            activeSearchTerm = combinedQuery
 
-            if (ytVideos.isNotEmpty()) {
-                _uiState.value = VideoSearchUiState.Success(ytVideos)
-                return@launch
-            }
+            val firstPage = fetchPage(
+                rawQuery = combinedQuery,
+                archivePage = 1,
+                wikimediaOffset = 0
+            )
 
-            // Secondary fallback: Open media + curated playable YouTube videos (never blank)
-            val openFallback = fetchOpenMediaFallback(query, combinedQuery, category)
-            val curated = CuratedYouTubeCatalog.searchOrFallback(query, category.searchSuffix)
-            val merged = (curated + openFallback).distinctBy {
-                it.videoId.ifBlank { it.streamUrl }
+            if (firstPage.isNotEmpty()) {
+                _uiState.value = VideoSearchUiState.Success(firstPage)
+            } else {
+                _canLoadMore.value = false
+                _uiState.value = VideoSearchUiState.Success(
+                    CuratedYouTubeCatalog.searchOrFallback(combinedQuery) + OpenHdStreamCatalog.featured
+                )
             }
-            _uiState.value = VideoSearchUiState.Success(merged)
         }
     }
 
-    private suspend fun fetchOpenMediaFallback(
+    private suspend fun fetchPage(
         rawQuery: String,
-        combinedQuery: String,
-        category: StreamCategory
+        archivePage: Int,
+        wikimediaOffset: Int
     ): List<VideoStreamItem> = coroutineScope {
-        val searchTerm = combinedQuery.ifBlank { "concert music" }
+        val searchTerm = rawQuery.ifBlank { DEFAULT_STARTUP_QUERY }
+
+        val youtubeDeferred = async {
+            try {
+                when {
+                    archivePage == 1 && rawQuery.isBlank() -> {
+                        OpenYouTubeRepository.getTrending(region = "ID")
+                    }
+                    archivePage == 1 -> {
+                        OpenYouTubeRepository.search(searchTerm)
+                    }
+                    archivePage == 2 -> {
+                        OpenYouTubeRepository.search("$searchTerm live")
+                    }
+                    else -> {
+                        OpenYouTubeRepository.search("$searchTerm official")
+                    }
+                }
+            } catch (_: Throwable) {
+                if (archivePage == 1) CuratedYouTubeCatalog.searchOrFallback(rawQuery) else emptyList()
+            }
+        }
 
         val archiveDeferred = async {
             try {
-                val safeTerm = searchTerm.replace("\"", "").replace(":", " ").trim()
-                val iaQuery = "mediatype:movies AND (format:h.264 OR format:MPEG4) AND ($safeTerm)"
-                val searchResp = archiveService.searchVideos(query = iaQuery, rows = 4)
+                val safeTerm = searchTerm
+                    .replace("\"", "")
+                    .replace(":", " ")
+                    .trim()
+                val iaQuery = "($safeTerm) AND mediatype:(movies) AND format:(MPEG4)"
+                val searchResp = archiveService.searchVideos(
+                    query = iaQuery,
+                    rows = 12,
+                    page = archivePage
+                )
                 searchResp.response?.docs.orEmpty().map { doc ->
                     async {
                         try {
-                            val meta = archiveService.getItemMetadata(doc.identifier)
-                            doc.toVideoStreamItem(meta)
+                            val filesResp = archiveService.getItemFiles(doc.identifier)
+                            doc.toVideoStreamItem(filesResp)
                         } catch (_: Throwable) {
                             null
                         }
@@ -172,7 +220,8 @@ class VideoSearchViewModel : ViewModel() {
             try {
                 val response = wikimediaService.searchVideos(
                     searchQuery = "filetype:video $searchTerm",
-                    limit = 8
+                    limit = 10,
+                    offset = wikimediaOffset
                 )
                 response.query?.pages?.values
                     ?.mapNotNull { it.toVideoStreamItem() }
@@ -183,17 +232,16 @@ class VideoSearchViewModel : ViewModel() {
             }
         }
 
+        val ytResults = youtubeDeferred.await()
         val archiveResults = archiveDeferred.await()
         val wikimediaResults = wikimediaDeferred.await()
 
-        val featured = if (rawQuery.isBlank() && category == StreamCategory.SEMUA) {
-            OpenHdStreamCatalog.featured
-        } else {
-            emptyList()
-        }
-
-        (archiveResults + wikimediaResults + featured).distinctBy {
+        (ytResults + archiveResults + wikimediaResults).distinctBy {
             it.videoId.ifBlank { it.streamUrl }
         }
+    }
+
+    companion object {
+        private const val DEFAULT_STARTUP_QUERY = "concert live music"
     }
 }

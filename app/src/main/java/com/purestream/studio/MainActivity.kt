@@ -15,6 +15,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.purestream.studio.audio.CleanVideoAudioEngine
 import com.purestream.studio.data.DspPresetManager
+import com.purestream.studio.data.UserLibraryManager
 import com.purestream.studio.network.VideoStreamItem
 import com.purestream.studio.ui.screens.AnalogStudioPlayerScreen
 import com.purestream.studio.ui.screens.HomeSearchScreen
@@ -34,15 +35,15 @@ data class PlayerRoute(
     val audioSpecBadge: String,
     val streamUrl: String,
     val thumbnailUrl: String,
-    val videoId: String = "",
-    val audioStreamUrl: String? = null,
-    val isYouTubePiped: Boolean = false
+    val sourceLabel: String = "ARCHIVE MP4",
+    val videoId: String = ""
 )
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var audioEngine: CleanVideoAudioEngine
     private lateinit var presetManager: DspPresetManager
+    private lateinit var userLibraryManager: UserLibraryManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +53,7 @@ class MainActivity : ComponentActivity() {
         )
 
         presetManager = DspPresetManager(applicationContext)
+        userLibraryManager = UserLibraryManager(applicationContext)
         audioEngine = CleanVideoAudioEngine(applicationContext).apply {
             val savedProfile = presetManager.getLastActiveProfile()
             setSampleRate(savedProfile.sampleRateHz)
@@ -70,6 +72,7 @@ class MainActivity : ComponentActivity() {
                     composable<HomeRoute> {
                         HomeSearchScreen(
                             outputSpec = outputSpec,
+                            userLibraryManager = userLibraryManager,
                             onSelectVideo = { item ->
                                 navController.navigate(
                                     PlayerRoute(
@@ -81,9 +84,8 @@ class MainActivity : ComponentActivity() {
                                         audioSpecBadge = item.audioSpecBadge,
                                         streamUrl = item.streamUrl,
                                         thumbnailUrl = item.thumbnailUrl,
-                                        videoId = item.videoId,
-                                        audioStreamUrl = item.audioStreamUrl,
-                                        isYouTubePiped = item.isYouTubePiped
+                                        sourceLabel = item.sourceLabel,
+                                        videoId = item.videoId
                                     )
                                 )
                             }
@@ -102,9 +104,8 @@ class MainActivity : ComponentActivity() {
                                 audioSpecBadge = route.audioSpecBadge,
                                 streamUrl = route.streamUrl,
                                 thumbnailUrl = route.thumbnailUrl,
-                                videoId = route.videoId,
-                                audioStreamUrl = route.audioStreamUrl,
-                                isYouTubePiped = route.isYouTubePiped
+                                sourceLabel = route.sourceLabel,
+                                videoId = route.videoId
                             )
                         }
 
@@ -112,6 +113,7 @@ class MainActivity : ComponentActivity() {
                             videoItem = videoItem,
                             engine = audioEngine,
                             presetManager = presetManager,
+                            userLibraryManager = userLibraryManager,
                             onBack = {
                                 audioEngine.player.pause()
                                 navController.popBackStack()

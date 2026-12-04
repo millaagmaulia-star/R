@@ -13,7 +13,7 @@ fun normalizeHttpsUrl(raw: String?): String {
     }
 }
 
-// Keyless Wikimedia Commons Video Search API models
+// Wikimedia Commons Video Search API models
 data class WikimediaSearchResponse(
     val query: WikimediaQueryResult? = null
 )
@@ -25,16 +25,23 @@ data class WikimediaQueryResult(
 data class WikimediaPageItem(
     val pageid: Long = 0,
     val title: String = "",
-    val videoinfo: List<WikimediaVideoInfo>? = null
+    val videoinfo: List<WikimediaVideoInfo>? = null,
+    val imageinfo: List<WikimediaImageInfo>? = null
 )
 
 data class WikimediaVideoInfo(
     val duration: Double? = null,
+    val size: Long? = null,
     val width: Int? = null,
     val height: Int? = null,
     val url: String? = null,
     val thumburl: String? = null,
     val derivatives: List<WikimediaDerivative>? = null
+)
+
+data class WikimediaImageInfo(
+    val url: String? = null,
+    val thumburl: String? = null
 )
 
 data class WikimediaDerivative(
@@ -45,7 +52,7 @@ data class WikimediaDerivative(
     val bandwidth: Long? = null
 )
 
-// Keyless Internet Archive Video Search API models (H.264 / MPEG4 streams)
+// Internet Archive Advanced Search & /metadata/{identifier}/files models
 data class ArchiveSearchResponse(
     val response: ArchiveResponseBody? = null
 )
@@ -59,17 +66,22 @@ data class ArchiveDocItem(
     val identifier: String = "",
     val title: String? = null,
     val creator: Any? = null,
+    val description: Any? = null,
     val runtime: String? = null
 )
 
-data class ArchiveMetadataResponse(
+data class ArchiveFilesResponse(
+    val result: List<ArchiveFileItem> = emptyList(),
     val files: List<ArchiveFileItem> = emptyList()
-)
+) {
+    fun allFiles(): List<ArchiveFileItem> = if (result.isNotEmpty()) result else files
+}
 
 data class ArchiveFileItem(
     val name: String? = null,
     val format: String? = null,
     val source: String? = null,
+    val size: String? = null,
     val length: String? = null,
     val width: String? = null,
     val height: String? = null
@@ -84,14 +96,14 @@ data class VideoStreamItem(
     val audioSpecBadge: String = "HD 24-BIT DSP",
     val streamUrl: String,
     val thumbnailUrl: String,
-    val videoId: String = "",
-    val audioStreamUrl: String? = null,
-    val isYouTubePiped: Boolean = false
+    val sourceLabel: String = "ARCHIVE MP4",
+    val videoId: String = ""
 )
 
 fun WikimediaPageItem.toVideoStreamItem(): VideoStreamItem? {
-    val info = videoinfo?.firstOrNull() ?: return null
-    val derivatives = info.derivatives.orEmpty().filter { !it.src.isNullOrBlank() }
+    val vInfo = videoinfo?.firstOrNull()
+    val iInfo = imageinfo?.firstOrNull()
+    val derivatives = vInfo?.derivatives.orEmpty().filter { !it.src.isNullOrBlank() }
 
     val mp4Derivative = derivatives
         .filter {
@@ -115,59 +127,65 @@ fun WikimediaPageItem.toVideoStreamItem(): VideoStreamItem? {
             .filter { it.type?.contains("webm", ignoreCase = true) == true }
             .maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }
 
-    val directPlayable = info.url?.takeIf { url ->
-        url.endsWith(".mp4", ignoreCase = true) || url.endsWith(".webm", ignoreCase = true)
+    val directPlayable = (vInfo?.url ?: iInfo?.url)?.takeIf { url ->
+        url.endsWith(".mp4", ignoreCase = true) ||
+            url.endsWith(".webm", ignoreCase = true) ||
+            url.endsWith(".ogv", ignoreCase = true)
     }
 
     val chosen = mp4Derivative ?: webmDerivative
     val streamUrl = normalizeHttpsUrl(chosen?.src ?: directPlayable)
     if (streamUrl.isBlank()) return null
 
-    val totalSeconds = (info.duration ?: 0.0).toInt().coerceAtLeast(0)
-    val mins = totalSeconds / 60
-    val secs = totalSeconds % 60
-    val formattedDuration = String.format(Locale.US, "%02d:%02d", mins, secs)
+    val totalSeconds = (vInfo?.duration ?: 0.0).toInt().coerceAtLeast(0)
+    val durationLabel = if (totalSeconds > 0) {
+        String.format(Locale.US, "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
+    } else {
+        "HD"
+    }
 
     val cleanTitle = title
         .removePrefix("File:")
         .substringBeforeLast('.')
         .replace('_', ' ')
         .trim()
-        .ifBlank { "Open Studio Video #$pageid" }
+        .ifBlank { "Wikimedia Studio Video #$pageid" }
 
-    val w = chosen?.width ?: info.width ?: 0
-    val h = chosen?.height ?: info.height ?: 0
-    val resLabel = if (w > 0 && h > 0) "${w}x$h" else "HD STREAM"
+    val w = chosen?.width ?: vInfo?.width ?: 0
+    val h = chosen?.height ?: vInfo?.height ?: 0
+    val resLabel = if (w > 0 && h > 0) "${w}x$h" else "HD VIDEO"
+
+    val thumb = normalizeHttpsUrl(iInfo?.thumburl ?: vInfo?.thumburl ?: iInfo?.url)
 
     return VideoStreamItem(
         id = "wm_$pageid",
         title = cleanTitle,
         channel = "Wikimedia Commons Open Media",
-        durationLabel = formattedDuration,
+        durationLabel = durationLabel,
         resolutionLabel = resLabel,
         audioSpecBadge = "HD 24-BIT DSP",
         streamUrl = streamUrl,
-        thumbnailUrl = normalizeHttpsUrl(info.thumburl)
+        thumbnailUrl = thumb,
+        sourceLabel = "WIKIMEDIA"
     )
 }
 
-fun ArchiveDocItem.toVideoStreamItem(metadata: ArchiveMetadataResponse): VideoStreamItem? {
+fun ArchiveDocItem.toVideoStreamItem(filesResponse: ArchiveFilesResponse): VideoStreamItem? {
     if (identifier.isBlank()) return null
-    val mp4Files = metadata.files.filter { file ->
+    val mp4Files = filesResponse.allFiles().filter { file ->
         val name = file.name.orEmpty()
-        val fmt = file.format.orEmpty()
-        name.endsWith(".mp4", ignoreCase = true) &&
-            (fmt.contains("mpeg4", ignoreCase = true) ||
-                fmt.contains("h.264", ignoreCase = true) ||
-                fmt.isBlank())
+        name.endsWith(".mp4", ignoreCase = true)
     }
+    if (mp4Files.isEmpty()) return null
 
-    val bestFile = mp4Files
-        .sortedByDescending { it.width?.toIntOrNull() ?: 0 }
-        .firstOrNull { (it.width?.toIntOrNull() ?: 0) <= 1920 }
-        ?: mp4Files.firstOrNull()
-        ?: return null
+    // Prefer original .mp4 file or the file with the largest byte size
+    val originalMp4 = mp4Files
+        .filter { it.source.equals("original", ignoreCase = true) }
+        .maxByOrNull { it.size?.toLongOrNull() ?: 0L }
 
+    val largestMp4 = mp4Files.maxByOrNull { it.size?.toLongOrNull() ?: 0L }
+
+    val bestFile = originalMp4 ?: largestMp4 ?: return null
     val fileName = bestFile.name ?: return null
     val encodedFile = fileName.split("/").joinToString("/") { Uri.encode(it) }
     val streamUrl = "https://archive.org/download/$identifier/$encodedFile"
@@ -175,9 +193,16 @@ fun ArchiveDocItem.toVideoStreamItem(metadata: ArchiveMetadataResponse): VideoSt
 
     val rawLengthSec = bestFile.length?.toDoubleOrNull()?.toInt()
     val durationLabel = if (rawLengthSec != null && rawLengthSec > 0) {
-        String.format(Locale.US, "%02d:%02d", rawLengthSec / 60, rawLengthSec % 60)
+        val hours = rawLengthSec / 3600
+        val mins = (rawLengthSec % 3600) / 60
+        val secs = rawLengthSec % 60
+        if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
     } else {
-        runtime?.takeIf { it.isNotBlank() } ?: "HD"
+        runtime?.takeIf { it.isNotBlank() } ?: "MP4"
     }
 
     val creatorName = when (creator) {
@@ -198,7 +223,8 @@ fun ArchiveDocItem.toVideoStreamItem(metadata: ArchiveMetadataResponse): VideoSt
         resolutionLabel = resLabel,
         audioSpecBadge = "HD 24-BIT DSP",
         streamUrl = streamUrl,
-        thumbnailUrl = thumbUrl
+        thumbnailUrl = thumbUrl,
+        sourceLabel = "ARCHIVE MP4"
     )
 }
 
@@ -212,7 +238,8 @@ object OpenHdStreamCatalog {
             resolutionLabel = "HLS 1080p",
             audioSpecBadge = "HD 24-BIT DSP",
             streamUrl = "https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8",
-            thumbnailUrl = "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg"
+            thumbnailUrl = "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg",
+            sourceLabel = "OPEN HD"
         ),
         VideoStreamItem(
             id = "open_bbb_hls",
@@ -222,7 +249,8 @@ object OpenHdStreamCatalog {
             resolutionLabel = "HLS 1080p",
             audioSpecBadge = "HD 24-BIT DSP",
             streamUrl = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-            thumbnailUrl = "https://peach.blender.org/wp-content/uploads/bbb-splash.png"
+            thumbnailUrl = "https://peach.blender.org/wp-content/uploads/bbb-splash.png",
+            sourceLabel = "OPEN HD"
         ),
         VideoStreamItem(
             id = "open_tears_of_steel",
@@ -232,7 +260,8 @@ object OpenHdStreamCatalog {
             resolutionLabel = "1280x534",
             audioSpecBadge = "HD 24-BIT DSP",
             streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
-            thumbnailUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/TearsOfSteel.jpg"
+            thumbnailUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/TearsOfSteel.jpg",
+            sourceLabel = "OPEN MP4"
         ),
         VideoStreamItem(
             id = "open_elephants_dream",
@@ -242,7 +271,8 @@ object OpenHdStreamCatalog {
             resolutionLabel = "1280x720",
             audioSpecBadge = "HD 24-BIT DSP",
             streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
-            thumbnailUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ElephantsDream.jpg"
+            thumbnailUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ElephantsDream.jpg",
+            sourceLabel = "OPEN MP4"
         ),
         VideoStreamItem(
             id = "open_bipbop_hls",
@@ -252,7 +282,8 @@ object OpenHdStreamCatalog {
             resolutionLabel = "HLS FMP4",
             audioSpecBadge = "HD 24-BIT DSP",
             streamUrl = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
-            thumbnailUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerEscapes.jpg"
+            thumbnailUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerEscapes.jpg",
+            sourceLabel = "OPEN HLS"
         )
     )
 }

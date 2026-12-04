@@ -1,22 +1,22 @@
-# PureStream Studio
+# RSPstream
 
-**PureStream Studio** is an online-only HD video streaming player for Android built with **Kotlin**, **Jetpack Compose (Material 3)**, **Retrofit 2**, and **AndroidX Media3 (ExoPlayer)**, equipped with a **24-bit Audio DSP Engine** and an **Analog Hi-Fi Studio UI**.
+**RSPstream** is an online-only HD video streaming player for Android built with **Kotlin**, **Jetpack Compose (Material 3)**, **Retrofit 2**, **AndroidX Media3 (ExoPlayer)**, and an **Analog Hi-Fi Studio UI**.
 
-It works immediately out of the box with **no API keys required**, featuring zero-key YouTube search, Indonesian trending (`region=ID`), and direct stream resolution via multi-instance Piped API fallback (`OpenYouTubeApiService`), with Internet Archive & Wikimedia Commons HD streams as a secondary fallback.
+It works out of the box with **zero API keys** and **zero microphone permissions**, combining zero-key **YouTube** search & `youtube-nocookie.com` embed playback with direct `.mp4` and `.webm` streaming from the **Internet Archive Advanced Search API** and **Wikimedia Commons Video API**.
 
 ## Key Features
 
-- **Zero-Key YouTube Search & Direct Streaming:** Powered by Retrofit 2 + Gson + OkHttp (`OpenYouTubeApiService` & `OpenYouTubeRepository`), automatically falling back across public Piped API instances (`pipedapi.kavin.rocks`, `pipedapi.leptons.xyz`, `api.piped.yt`, `pipedapi.adminforge.de`) for trending, live search, and HLS / adaptive HD video+audio resolution.
-- **24-Bit / 32-Bit Float Audio Pipeline:** `HiResAudioRenderersFactory` configures Media3 `DefaultAudioSink` with float output and AudioTrack playback params, while `DefaultTrackSelector` prioritizes maximum audio bitrate and channel count (`Int.MAX_VALUE`).
-- **USB DAC & Android 14+ Output Routing:** `HighResOutputManager` prioritizes USB DACs / wired headsets and configures `AudioMixerAttributes` (`ENCODING_PCM_24BIT_PACKED`) for external USB DACs on Android 14+, with selectable `48kHz`, `96kHz`, and `192kHz` rates.
-- **Multi-Stage DSP Rack (`DynamicsProcessing` API 28+ with API < 28 fallback):**
-  - 10-band Pre-EQ & Post-EQ (`31Hz`–`16kHz`, `-12dB` to `+12dB`)
-  - Automatic negative Pre-Amp `InputGain` compensation proportional to the highest boosted band
-  - Multi-Band Compressor (MBC) with adjustable Noise Gate (`-80dB` to `-20dB`) and Expander
-  - Master Brickwall Limiter (`-1.0dB` threshold, `12:1` ratio, `1ms` attack)
-  - `LoudnessEnhancer` (`0` to `+6dB`) and stereo `Virtualizer` (`0%` to `100%`)
-- **Real-Time Analog VU Metering:** `RealTimeAudioMeter` uses `android.media.audiofx.Visualizer` to drive Left & Right spring-animated VU needles.
-- **Preset Persistence:** `DspPresetManager` (`SharedPreferences` + `Gson`) stores built-in presets, custom user presets, and `lastActiveProfile` auto-restore.
+- **Zero-Key YouTube & Direct `.mp4` Search + Pagination:** `OpenYouTubeRepository` (`ytInitialData` extraction, AllOrigins fallback, Piped fallback, and curated catalog) runs alongside `InternetArchiveApiService` & `WikimediaVideoApiService`, with **"Muat Lebih Banyak Video"** pagination.
+- **24-Bit / 32-Bit Float Audio DSP Pipeline:**
+  - `HiResAudioRenderersFactory` configures Media3 `DefaultAudioSink` with float output and `DefaultTrackSelector` prioritizes maximum bitrate and channel count.
+  - Auto Pre-Amp `InputGain` compensation (`-0.7 * maxBoostDb`) prevents clipping when boosting Sub-Bass or EQ bands.
+  - Sub-Bass Boost (`0dB` to `+14dB`), 10-band Parametric EQ (`31Hz`–`16kHz`, `-12dB` to `+12dB`), 3D Soundstage (`0%`–`100%`), Noise Gate (`-80dB` to `-20dB`), Clarity Loudness (`0dB` to `+6dB`), and Master Brickwall Limiter (`-1.5dB` threshold, `20:1` ratio).
+  - Master Bypass switch with **`DSP ENGINE: ACTIVE (24-BIT FLOAT)`** LED status badge.
+- **USB DAC & Sample Rate Selector:** `HighResOutputManager` prioritizes USB DACs / wired headsets and exposes `48kHz`, `96kHz`, and `192kHz` selectors (`AudioMixerAttributes` 24-bit packed on Android 14+).
+- **Persistent User Library & Presets (`SharedPreferences` + Gson):**
+  - Built-in (`Flat Studio`, `Deep Sub-Bass`, `Vocal Crystal`, `Cinema 3D`) and custom DSP presets (`purestream_custom_presets`, `purestream_last_dsp`).
+  - Search history chips up to 10 recent unique queries (`purestream_search_history`) with single-delete and **"Hapus Semua"**.
+  - **"Jelajah"**, **"Favorit"**, and **"Riwayat"** tabs (`purestream_favorites`, `purestream_watch_history` up to 30 videos with **"Hapus Riwayat"**).
 
 ## Project Structure
 
@@ -26,10 +26,10 @@ app/src/main/java/com/purestream/studio/
 ├── audio/
 │   ├── CleanVideoAudioEngine.kt
 │   ├── HiResAudioRenderersFactory.kt
-│   ├── HighResOutputManager.kt
-│   └── RealTimeAudioMeter.kt
+│   └── HighResOutputManager.kt
 ├── data/
-│   └── DspPresetManager.kt
+│   ├── DspPresetManager.kt
+│   └── UserLibraryManager.kt
 ├── network/
 │   ├── OpenMediaApiModels.kt
 │   ├── OpenMediaApiService.kt
@@ -46,5 +46,4 @@ app/src/main/java/com/purestream/studio/
 
 ## Permissions
 
-- `android.permission.INTERNET` & `android.permission.ACCESS_NETWORK_STATE` for online video search and ExoPlayer streaming.
-- `android.permission.RECORD_AUDIO` (requested at runtime) for real-time `Visualizer` audio metering.
+- `android.permission.INTERNET` & `android.permission.ACCESS_NETWORK_STATE` for online search and ExoPlayer streaming.

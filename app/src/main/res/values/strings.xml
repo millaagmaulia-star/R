@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">PureStream Studio</string>
-    <string name="home_subtitle">24-BIT HI-RES VIDEO STREAMING</string>
-    <string name="search_placeholder">Search concerts, music videos, podcasts...</string>
+    <string name="app_name">RSPstream</string>
+    <string name="home_subtitle">24-BIT HI-RES MP4 STREAMING STUDIO</string>
+    <string name="search_placeholder">Search live concerts, acoustic sessions, HD videos...</string>
     <string name="cat_all">Semua</string>
     <string name="cat_music">Musik</string>
     <string name="cat_concert">Konser</string>
@@ -10,16 +10,13 @@
     <string name="badge_hires">24-BIT HI-RES</string>
     <string name="dsp_console_title">ANALOG HI-FI DSP CONSOLE</string>
     <string name="dsp_bypass_label">DSP BYPASS</string>
-    <string name="dsp_active_label">24-BIT ACTIVE</string>
+    <string name="dsp_active_label">DSP ENGINE: ACTIVE (24-BIT FLOAT)</string>
     <string name="preset_save">Save</string>
     <string name="preset_save_title">Save Custom DSP Preset</string>
     <string name="preset_name_hint">Preset name (e.g. Late Night Studio)</string>
     <string name="cancel">Cancel</string>
     <string name="save">Save</string>
     <string name="delete_preset">Delete custom preset</string>
-    <string name="vu_meter_title">ANALOG OUTPUT LEVEL (dB RMS)</string>
-    <string name="vu_permission_rationale">Microphone/Audio Visualizer permission enables real-time analog VU needle response.</string>
-    <string name="vu_permission_grant">Enable Live VU</string>
     <string name="sub_bass_label">SUB-BASS</string>
     <string name="virtualizer_label">3D STAGE</string>
     <string name="noise_gate_label">NOISE GATE</string>

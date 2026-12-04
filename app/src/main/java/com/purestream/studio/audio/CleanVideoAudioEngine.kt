@@ -20,7 +20,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +30,7 @@ import kotlin.math.roundToInt
 data class DspSettings(
     val isBypassed: Boolean = false,
     val eqBandsDb: List<Float> = List(10) { 0f },
-    val subBassBoostDb: Float = 0f,       // 0f .. 12f dB
+    val subBassBoostDb: Float = 0f,       // 0f .. 14f dB
     val virtualizerStrength: Float = 0f,  // 0f .. 1f (0% .. 100%)
     val noiseGateDb: Float = -65f,        // -80f .. -20f dB
     val loudnessGainDb: Float = 0f        // 0f .. 6f dB
@@ -49,18 +48,17 @@ data class PlaybackTelemetry(
 )
 
 /**
- * PureStream Studio's core video-streaming & 24-bit Audio DSP Engine.
- * Uses ExoPlayer with HiResAudioRenderersFactory, highest-quality audio track selection,
- * and a multi-stage DynamicsProcessing / LoudnessEnhancer / Virtualizer DSP rack.
+ * RSPstream's core video-streaming & 24-bit Audio DSP Engine.
+ * Uses Media3 ExoPlayer with HiResAudioRenderersFactory float output, highest-quality audio
+ * track selection, and a multi-stage DynamicsProcessing / LoudnessEnhancer / Virtualizer DSP rack.
  */
 @OptIn(UnstableApi::class)
 class CleanVideoAudioEngine(private val context: Context) {
 
     val outputManager = HighResOutputManager(context)
-    val audioMeter = RealTimeAudioMeter(context)
 
     private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setUserAgent("PureStreamStudio/1.0 (Android; Media3)")
+        .setUserAgent("RSPstream/1.0 (Android; Media3 Hi-Res DSP)")
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(20_000)
@@ -109,17 +107,11 @@ class CleanVideoAudioEngine(private val context: Context) {
             if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
                 currentAudioSessionId = audioSessionId
                 attachDspEffects(audioSessionId)
-                audioMeter.attachToSession(audioSessionId)
             }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _telemetry.value = _telemetry.value.copy(isPlaying = isPlaying)
-            if (!isPlaying) {
-                audioMeter.resetSilence()
-            } else if (currentAudioSessionId > 0) {
-                audioMeter.attachToSession(currentAudioSessionId)
-            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -131,7 +123,6 @@ class CleanVideoAudioEngine(private val context: Context) {
                 if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0 && sessionId != currentAudioSessionId) {
                     currentAudioSessionId = sessionId
                     attachDspEffects(sessionId)
-                    audioMeter.attachToSession(sessionId)
                 }
             }
         }
@@ -157,26 +148,13 @@ class CleanVideoAudioEngine(private val context: Context) {
         }
     }
 
-    fun playStream(streamUrl: String, audioStreamUrl: String? = null) {
+    fun playStream(streamUrl: String) {
         _telemetry.value = _telemetry.value.copy(errorMessage = null, isBuffering = true)
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
-
-        fun buildMediaItem(url: String): MediaItem {
-            val builder = MediaItem.Builder().setUri(url)
-            if (url.contains(".m3u8", ignoreCase = true)) {
-                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            }
-            return builder.build()
+        val builder = MediaItem.Builder().setUri(streamUrl)
+        if (streamUrl.contains(".m3u8", ignoreCase = true)) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
-
-        val videoItem = buildMediaItem(streamUrl)
-        if (!audioStreamUrl.isNullOrBlank()) {
-            val videoSource = mediaSourceFactory.createMediaSource(videoItem)
-            val audioSource = mediaSourceFactory.createMediaSource(buildMediaItem(audioStreamUrl))
-            player.setMediaSource(MergingMediaSource(true, videoSource, audioSource))
-        } else {
-            player.setMediaItem(videoItem)
-        }
+        player.setMediaItem(builder.build())
         player.prepare()
         player.playWhenReady = true
     }
@@ -194,7 +172,6 @@ class CleanVideoAudioEngine(private val context: Context) {
             preAmpCompensationDb = _telemetry.value.preAmpCompensationDb,
             errorMessage = null
         )
-        audioMeter.resetSilence()
     }
 
     fun setYouTubeEmbedPlaybackState(
@@ -211,9 +188,6 @@ class CleanVideoAudioEngine(private val context: Context) {
             bitrateKbps = 256,
             errorMessage = errorMessage
         )
-        audioMeter.updateEmbedPlaybackMeter(isPlaying = isPlaying) {
-            _dspSettings.value
-        }
     }
 
     fun applyDspSettings(settings: DspSettings) {
@@ -224,7 +198,7 @@ class CleanVideoAudioEngine(private val context: Context) {
         }
         val clean = settings.copy(
             eqBandsDb = normalizedBands,
-            subBassBoostDb = settings.subBassBoostDb.coerceIn(0f, 12f),
+            subBassBoostDb = settings.subBassBoostDb.coerceIn(0f, 14f),
             virtualizerStrength = settings.virtualizerStrength.coerceIn(0f, 1f),
             noiseGateDb = settings.noiseGateDb.coerceIn(-80f, -20f),
             loudnessGainDb = settings.loudnessGainDb.coerceIn(0f, 6f)
@@ -235,14 +209,6 @@ class CleanVideoAudioEngine(private val context: Context) {
 
     fun setSampleRate(sampleRateHz: Int) {
         outputManager.setSampleRate(sampleRateHz)
-    }
-
-    fun refreshMeterPermission() {
-        if (currentAudioSessionId > 0) {
-            audioMeter.attachToSession(currentAudioSessionId)
-        } else if (_telemetry.value.audioCodecLabel == "YT HI-FI" && _telemetry.value.isPlaying) {
-            audioMeter.updateEmbedPlaybackMeter(isPlaying = true) { _dspSettings.value }
-        }
     }
 
     private fun attachDspEffects(sessionId: Int) {
@@ -306,20 +272,28 @@ class CleanVideoAudioEngine(private val context: Context) {
     private fun pushDspParametersToEffects(settings: DspSettings) {
         val active = !settings.isBypassed
 
-        // Compute effective 10-band gains including analog Sub-Bass Boost on 31Hz and 62Hz
+        // Combine 10-band EQ, 65Hz Sub-Bass shelf energy, and 3.5kHz/4kHz vocal clarity boost
         val effectiveBands = settings.eqBandsDb.mapIndexed { index, gain ->
             val subBoostContribution = when (index) {
-                0 -> settings.subBassBoostDb * 0.90f
-                1 -> settings.subBassBoostDb * 0.55f
-                2 -> settings.subBassBoostDb * 0.20f
+                0 -> settings.subBassBoostDb * 0.90f  // 31 Hz
+                1 -> settings.subBassBoostDb * 0.65f  // 62 Hz
+                2 -> settings.subBassBoostDb * 0.25f  // 125 Hz
                 else -> 0f
             }
-            (gain + subBoostContribution).coerceIn(-12f, 15f)
+            val vocalClarityContribution = when (index) {
+                6 -> settings.loudnessGainDb * 0.20f  // 2 kHz
+                7 -> settings.loudnessGainDb * 0.35f  // 4 kHz (vocal presence shelf)
+                else -> 0f
+            }
+            (gain + subBoostContribution + vocalClarityContribution).coerceIn(-12f, 16f)
         }
 
-        // Automatic negative InputGain (Pre-Amp) compensation proportional to highest boosted band
-        val maxPositiveBoost = effectiveBands.maxOrNull()?.let { max(0f, it) } ?: 0f
-        val preAmpGainDb = if (active) -maxPositiveBoost else 0f
+        // Auto Pre-Amp GainNode attenuation (-0.7 * maxBoostDb) to prevent clipping/distortion
+        val maxPositiveBoost = max(
+            effectiveBands.maxOrNull()?.let { max(0f, it) } ?: 0f,
+            settings.subBassBoostDb
+        )
+        val preAmpGainDb = if (active) -0.7f * maxPositiveBoost else 0f
         _telemetry.value = _telemetry.value.copy(preAmpCompensationDb = preAmpGainDb)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -329,7 +303,7 @@ class CleanVideoAudioEngine(private val context: Context) {
                     if (active) {
                         dp.setInputGainAllChannelsTo(preAmpGainDb)
 
-                        // Split gain precision cleanly across Pre-EQ and Post-EQ
+                        // 10-Band Pre-EQ & Post-EQ parametric stages
                         EQ_BAND_FREQUENCIES.forEachIndexed { index, freq ->
                             val bandGain = effectiveBands[index]
                             val preGain = bandGain * 0.6f
@@ -344,7 +318,7 @@ class CleanVideoAudioEngine(private val context: Context) {
                             )
                         }
 
-                        // Multi-Band Compressor with Noise Gate & Expander to remove background hiss
+                        // Multi-Band Compressor with Noise Gate & Expander
                         val expanderRatio = if (settings.noiseGateDb > -78f) 2.2f else 1.1f
                         MBC_CROSSOVER_FREQUENCIES.forEachIndexed { index, cutoff ->
                             val mbcBand = DynamicsProcessing.MbcBand(
@@ -363,15 +337,15 @@ class CleanVideoAudioEngine(private val context: Context) {
                             dp.setMbcBandAllChannelsTo(index, mbcBand)
                         }
 
-                        // Master Brickwall Limiter (threshold = -1.0f dB, ratio = 12f, attackTime = 1f ms)
+                        // Master Brickwall Limiter (threshold = -1.5 dB, ratio = 20:1, attack = 1ms, release = 80ms)
                         val brickwallLimiter = DynamicsProcessing.Limiter(
                             true,
                             true,
                             0,
                             1.0f,   // attackTime ms
-                            60.0f,  // releaseTime ms
-                            12.0f,  // ratio
-                            -1.0f,  // threshold dB
+                            80.0f,  // releaseTime ms
+                            20.0f,  // ratio
+                            -1.5f,  // threshold dB
                             0.0f    // postGain dB
                         )
                         dp.setLimiterAllChannelsTo(brickwallLimiter)
@@ -407,7 +381,7 @@ class CleanVideoAudioEngine(private val context: Context) {
                 try {
                     bb.enabled = active && settings.subBassBoostDb > 0.1f
                     if (bb.strengthSupported) {
-                        val strength = ((settings.subBassBoostDb / 12f) * 1000f)
+                        val strength = ((settings.subBassBoostDb / 14f) * 1000f)
                             .roundToInt()
                             .coerceIn(0, 1000)
                             .toShort()
@@ -422,7 +396,6 @@ class CleanVideoAudioEngine(private val context: Context) {
             try {
                 le.enabled = active && settings.loudnessGainDb > 0.05f
                 if (active) {
-                    // LoudnessEnhancer expects millibels (1 dB = 100 mB)
                     le.setTargetGain((settings.loudnessGainDb * 100f).roundToInt().coerceIn(0, 600))
                 }
             } catch (_: Throwable) {
@@ -506,7 +479,6 @@ class CleanVideoAudioEngine(private val context: Context) {
 
     fun release() {
         player.removeListener(playerListener)
-        audioMeter.destroy()
         outputManager.release()
         releaseEffects()
         player.release()

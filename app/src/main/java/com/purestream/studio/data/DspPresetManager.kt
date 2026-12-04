@@ -134,8 +134,8 @@ class DspPresetManager(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "purestream_dsp_studio_prefs"
-        private const val KEY_CUSTOM_PRESETS = "custom_dsp_presets"
-        private const val KEY_LAST_ACTIVE_PROFILE = "last_active_profile"
+        private const val KEY_CUSTOM_PRESETS = "purestream_custom_presets"
+        private const val KEY_LAST_ACTIVE_PROFILE = "purestream_last_dsp"
 
         fun builtInPresets(): List<DspPreset> = listOf(
             DspPreset(

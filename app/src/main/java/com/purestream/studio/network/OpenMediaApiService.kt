@@ -17,11 +17,14 @@ interface WikimediaVideoApiService {
         @Query("generator") generator: String = "search",
         @Query("gsrnamespace") namespace: Int = 6,
         @Query("gsrsearch") searchQuery: String,
-        @Query("gsrlimit") limit: Int = 16,
-        @Query("prop") prop: String = "videoinfo",
-        @Query("viprop") viProp: String = "derivatives|url|dimensions|duration",
-        @Query("viurlwidth") viUrlWidth: Int = 640,
-        @Query("format") format: String = "json"
+        @Query("gsrlimit") limit: Int = 15,
+        @Query("gsroffset") offset: Int = 0,
+        @Query("prop") prop: String = "videoinfo|imageinfo",
+        @Query("viprop") viProp: String = "derivatives|url|size|duration",
+        @Query("iiprop") iiProp: String = "url",
+        @Query("iiurlwidth") iiUrlWidth: Int = 640,
+        @Query("format") format: String = "json",
+        @Query("origin") origin: String = "*"
     ): WikimediaSearchResponse
 }
 
@@ -30,17 +33,17 @@ interface InternetArchiveApiService {
     @GET("advancedsearch.php")
     suspend fun searchVideos(
         @Query("q") query: String,
-        @Query("fl[]") fields: List<String> = listOf("identifier", "title", "creator", "runtime"),
+        @Query("fl[]") fields: List<String> = listOf("identifier", "title", "creator", "description"),
         @Query("sort[]") sort: String = "downloads desc",
-        @Query("rows") rows: Int = 8,
+        @Query("rows") rows: Int = 25,
         @Query("page") page: Int = 1,
         @Query("output") output: String = "json"
     ): ArchiveSearchResponse
 
-    @GET("metadata/{identifier}")
-    suspend fun getItemMetadata(
+    @GET("metadata/{identifier}/files")
+    suspend fun getItemFiles(
         @Path("identifier") identifier: String
-    ): ArchiveMetadataResponse
+    ): ArchiveFilesResponse
 }
 
 object RetrofitClient {
@@ -55,7 +58,7 @@ object RetrofitClient {
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
-                .header("User-Agent", "PureStreamStudio/1.0 (Android; Media3 Hi-Res DSP Player)")
+                .header("User-Agent", "RSPstream/1.0 (Android; Media3 Hi-Res DSP Player)")
                 .build()
             chain.proceed(request)
         }
