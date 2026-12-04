@@ -130,9 +130,10 @@ dependencies {
   implementation(libs.retrofit)
   implementation(libs.converter.gson)
 
-  // Media3 (ExoPlayer, HLS, UI)
+  // Media3 (ExoPlayer, HLS, Session, UI)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.exoplayer.hls)
+  implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.common)
 

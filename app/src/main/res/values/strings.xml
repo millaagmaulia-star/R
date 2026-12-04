@@ -10,7 +10,7 @@
     <string name="badge_hires">24-BIT HI-RES</string>
     <string name="dsp_console_title">ANALOG HI-FI DSP CONSOLE</string>
     <string name="dsp_bypass_label">DSP BYPASS</string>
-    <string name="dsp_active_label">DSP ENGINE: ACTIVE (24-BIT FLOAT)</string>
+    <string name="dsp_active_label">DSP ENGINE: ACTIVE (REAL-TIME)</string>
     <string name="preset_save">Save</string>
     <string name="preset_save_title">Save Custom DSP Preset</string>
     <string name="preset_name_hint">Preset name (e.g. Late Night Studio)</string>

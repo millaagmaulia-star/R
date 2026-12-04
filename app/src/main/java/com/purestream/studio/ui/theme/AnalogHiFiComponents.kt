@@ -489,7 +489,7 @@ fun HiResLedBadge(
 }
 
 /**
- * Studio console vertical fader for the 10-band Graphic EQ (-12dB .. +12dB).
+ * Studio console vertical fader for the 10-band Graphic EQ (-15dB .. +15dB).
  */
 @Composable
 fun StudioVerticalEqFader(
@@ -528,7 +528,7 @@ fun StudioVerticalEqFader(
                         onDoubleTap = { onGainChange(0f) },
                         onTap = { offset ->
                             val frac = 1f - (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                            val mapped = (-12f + frac * 24f).coerceIn(-12f, 12f)
+                            val mapped = (-15f + frac * 30f).coerceIn(-15f, 15f)
                             val snapped = (mapped * 2f).roundToInt() / 2f
                             onGainChange(snapped)
                         }
@@ -539,7 +539,7 @@ fun StudioVerticalEqFader(
                     detectDragGestures { change, _ ->
                         change.consume()
                         val frac = 1f - (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                        val mapped = (-12f + frac * 24f).coerceIn(-12f, 12f)
+                        val mapped = (-15f + frac * 30f).coerceIn(-15f, 15f)
                         val snapped = (mapped * 2f).roundToInt() / 2f
                         onGainChange(snapped)
                     }
@@ -569,7 +569,7 @@ fun StudioVerticalEqFader(
                     strokeWidth = 1.dp.toPx()
                 )
 
-                val norm = ((gainDb + 12f) / 24f).coerceIn(0f, 1f)
+                val norm = ((gainDb + 15f) / 30f).coerceIn(0f, 1f)
                 val knobY = bottomY - norm * trackHeight
 
                 // Active amber illumination from 0 dB to fader cap

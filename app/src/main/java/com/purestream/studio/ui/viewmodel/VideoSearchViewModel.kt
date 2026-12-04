@@ -155,7 +155,7 @@ class VideoSearchViewModel : ViewModel() {
             } else {
                 _canLoadMore.value = false
                 _uiState.value = VideoSearchUiState.Success(
-                    CuratedYouTubeCatalog.searchOrFallback(combinedQuery) + OpenHdStreamCatalog.featured
+                    OpenHdStreamCatalog.featured + CuratedYouTubeCatalog.searchOrFallback(combinedQuery)
                 )
             }
         }
@@ -167,27 +167,6 @@ class VideoSearchViewModel : ViewModel() {
         wikimediaOffset: Int
     ): List<VideoStreamItem> = coroutineScope {
         val searchTerm = rawQuery.ifBlank { DEFAULT_STARTUP_QUERY }
-
-        val youtubeDeferred = async {
-            try {
-                when {
-                    archivePage == 1 && rawQuery.isBlank() -> {
-                        OpenYouTubeRepository.getTrending(region = "ID")
-                    }
-                    archivePage == 1 -> {
-                        OpenYouTubeRepository.search(searchTerm)
-                    }
-                    archivePage == 2 -> {
-                        OpenYouTubeRepository.search("$searchTerm live")
-                    }
-                    else -> {
-                        OpenYouTubeRepository.search("$searchTerm official")
-                    }
-                }
-            } catch (_: Throwable) {
-                if (archivePage == 1) CuratedYouTubeCatalog.searchOrFallback(rawQuery) else emptyList()
-            }
-        }
 
         val archiveDeferred = async {
             try {
@@ -232,11 +211,40 @@ class VideoSearchViewModel : ViewModel() {
             }
         }
 
-        val ytResults = youtubeDeferred.await()
+        val youtubeDeferred = async {
+            try {
+                when {
+                    archivePage == 1 && rawQuery.isBlank() -> {
+                        OpenYouTubeRepository.getTrending(region = "ID")
+                    }
+                    archivePage == 1 -> {
+                        OpenYouTubeRepository.search(searchTerm)
+                    }
+                    archivePage == 2 -> {
+                        OpenYouTubeRepository.search("$searchTerm live")
+                    }
+                    else -> {
+                        OpenYouTubeRepository.search("$searchTerm official")
+                    }
+                }
+            } catch (_: Throwable) {
+                if (archivePage == 1) CuratedYouTubeCatalog.searchOrFallback(rawQuery) else emptyList()
+            }
+        }
+
         val archiveResults = archiveDeferred.await()
         val wikimediaResults = wikimediaDeferred.await()
+        val ytResults = youtubeDeferred.await()
 
-        (ytResults + archiveResults + wikimediaResults).distinctBy {
+        val directMp4Streams = buildList {
+            addAll(archiveResults)
+            addAll(wikimediaResults)
+            if (archivePage == 1 && (rawQuery.isBlank() || (archiveResults.isEmpty() && wikimediaResults.isEmpty()))) {
+                addAll(OpenHdStreamCatalog.featured)
+            }
+        }
+
+        (directMp4Streams + ytResults).distinctBy {
             it.videoId.ifBlank { it.streamUrl }
         }
     }

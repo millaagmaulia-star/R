@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,6 +107,7 @@ fun HomeSearchScreen(
     userLibraryManager: UserLibraryManager,
     onSelectVideo: (VideoStreamItem) -> Unit,
     modifier: Modifier = Modifier,
+    bottomOverlayPadding: Dp = 24.dp,
     searchViewModel: VideoSearchViewModel = viewModel()
 ) {
     val searchQuery by searchViewModel.searchQuery.collectAsStateWithLifecycle()
@@ -303,7 +305,8 @@ fun HomeSearchScreen(
                             onToggleFavorite = userLibraryManager::toggleFavorite,
                             onLoadMore = searchViewModel::loadMore,
                             onRetry = searchViewModel::retry,
-                            onSelectVideo = onSelectVideo
+                            onSelectVideo = onSelectVideo,
+                            bottomOverlayPadding = bottomOverlayPadding
                         )
                     }
 
@@ -318,7 +321,8 @@ fun HomeSearchScreen(
                             actionButtonText = null,
                             onActionClick = {},
                             onToggleFavorite = userLibraryManager::toggleFavorite,
-                            onSelectVideo = onSelectVideo
+                            onSelectVideo = onSelectVideo,
+                            bottomOverlayPadding = bottomOverlayPadding
                         )
                     }
 
@@ -333,7 +337,8 @@ fun HomeSearchScreen(
                             actionButtonText = if (watchHistory.isNotEmpty()) "Hapus Riwayat" else null,
                             onActionClick = userLibraryManager::clearWatchHistory,
                             onToggleFavorite = userLibraryManager::toggleFavorite,
-                            onSelectVideo = onSelectVideo
+                            onSelectVideo = onSelectVideo,
+                            bottomOverlayPadding = bottomOverlayPadding
                         )
                     }
                 }
@@ -360,7 +365,8 @@ private fun ExploreFeedContent(
     onToggleFavorite: (VideoStreamItem) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
-    onSelectVideo: (VideoStreamItem) -> Unit
+    onSelectVideo: (VideoStreamItem) -> Unit,
+    bottomOverlayPadding: Dp
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Direct MP4 Search Bar
@@ -640,7 +646,7 @@ private fun ExploreFeedContent(
                                 start = 16.dp,
                                 end = 16.dp,
                                 top = 4.dp,
-                                bottom = 24.dp
+                                bottom = bottomOverlayPadding
                             ),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -672,7 +678,7 @@ private fun ExploreFeedContent(
                                 start = 16.dp,
                                 end = 16.dp,
                                 top = 4.dp,
-                                bottom = 24.dp
+                                bottom = bottomOverlayPadding
                             ),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier
@@ -767,7 +773,8 @@ private fun SavedVideosListContent(
     actionButtonText: String?,
     onActionClick: () -> Unit,
     onToggleFavorite: (VideoStreamItem) -> Unit,
-    onSelectVideo: (VideoStreamItem) -> Unit
+    onSelectVideo: (VideoStreamItem) -> Unit,
+    bottomOverlayPadding: Dp
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -851,7 +858,7 @@ private fun SavedVideosListContent(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = 24.dp
+                    bottom = bottomOverlayPadding
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
@@ -941,7 +948,11 @@ private fun VideoStreamCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "${item.sourceLabel} • 24-BIT",
+                            text = if (item.videoId.isBlank()) {
+                                "${item.sourceLabel} • REAL-TIME DSP"
+                            } else {
+                                "${item.sourceLabel} • EMBED"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioColors.WarmAmberGlow
                         )

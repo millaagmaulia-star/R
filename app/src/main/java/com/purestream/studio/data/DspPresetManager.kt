@@ -19,13 +19,13 @@ data class DspPreset(
 ) {
     fun toDspSettings(isBypassed: Boolean = false): DspSettings = DspSettings(
         isBypassed = isBypassed,
-        eqBandsDb = if (eqBandsDb.size == 10) eqBandsDb else List(10) { idx ->
-            eqBandsDb.getOrElse(idx) { 0f }
+        eqBandsDb = List(10) { idx ->
+            eqBandsDb.getOrElse(idx) { 0f }.coerceIn(-15f, 15f)
         },
-        subBassBoostDb = subBassBoostDb,
-        virtualizerStrength = virtualizerStrength,
-        noiseGateDb = noiseGateDb,
-        loudnessGainDb = loudnessGainDb
+        subBassBoostDb = subBassBoostDb.coerceIn(0f, 15f),
+        virtualizerStrength = virtualizerStrength.coerceIn(0f, 1f),
+        noiseGateDb = noiseGateDb.coerceIn(-80f, -20f),
+        loudnessGainDb = loudnessGainDb.coerceIn(0f, 8f)
     )
 }
 
@@ -41,11 +41,13 @@ data class PersistedDspSession(
 ) {
     fun toDspSettings(): DspSettings = DspSettings(
         isBypassed = isBypassed,
-        eqBandsDb = if (eqBandsDb.size == 10) eqBandsDb else List(10) { 0f },
-        subBassBoostDb = subBassBoostDb,
-        virtualizerStrength = virtualizerStrength,
-        noiseGateDb = noiseGateDb,
-        loudnessGainDb = loudnessGainDb
+        eqBandsDb = List(10) { idx ->
+            eqBandsDb.getOrElse(idx) { 0f }.coerceIn(-15f, 15f)
+        },
+        subBassBoostDb = subBassBoostDb.coerceIn(0f, 15f),
+        virtualizerStrength = virtualizerStrength.coerceIn(0f, 1f),
+        noiseGateDb = noiseGateDb.coerceIn(-80f, -20f),
+        loudnessGainDb = loudnessGainDb.coerceIn(0f, 8f)
     )
 }
 
@@ -151,31 +153,31 @@ class DspPresetManager(context: Context) {
             DspPreset(
                 id = "preset_deep_sub_bass",
                 name = "Deep Sub-Bass",
-                eqBandsDb = listOf(4.0f, 3.0f, 1.5f, 0f, -0.5f, 0.5f, 1.0f, 1.5f, 1.5f, 1.0f),
-                subBassBoostDb = 6.5f,
+                eqBandsDb = listOf(5.0f, 4.0f, 2.0f, 0f, -0.5f, 0.5f, 1.5f, 2.0f, 2.0f, 1.5f),
+                subBassBoostDb = 11.25f,
                 virtualizerStrength = 0.25f,
                 noiseGateDb = -65f,
-                loudnessGainDb = 1.5f,
+                loudnessGainDb = 2.0f,
                 isCustom = false
             ),
             DspPreset(
                 id = "preset_vocal_crystal",
                 name = "Vocal Crystal",
-                eqBandsDb = listOf(-2.5f, -1.5f, 0f, 1.5f, 2.5f, 3.0f, 4.0f, 3.5f, 2.0f, 1.5f),
-                subBassBoostDb = 0.5f,
+                eqBandsDb = listOf(-3.0f, -1.5f, 0f, 2.0f, 3.0f, 3.5f, 5.0f, 4.5f, 2.5f, 2.0f),
+                subBassBoostDb = 1.5f,
                 virtualizerStrength = 0.20f,
                 noiseGateDb = -52f,
-                loudnessGainDb = 2.5f,
+                loudnessGainDb = 4.0f,
                 isCustom = false
             ),
             DspPreset(
                 id = "preset_cinema_3d",
                 name = "Cinema 3D",
-                eqBandsDb = listOf(2.5f, 2.0f, 1.0f, 0f, -0.5f, 1.0f, 2.5f, 3.0f, 2.5f, 2.0f),
-                subBassBoostDb = 5.0f,
-                virtualizerStrength = 0.82f,
+                eqBandsDb = listOf(3.5f, 2.5f, 1.5f, 0f, -0.5f, 1.5f, 3.0f, 3.5f, 3.0f, 2.5f),
+                subBassBoostDb = 9.0f,
+                virtualizerStrength = 0.85f,
                 noiseGateDb = -62f,
-                loudnessGainDb = 2.0f,
+                loudnessGainDb = 2.5f,
                 isCustom = false
             )
         )

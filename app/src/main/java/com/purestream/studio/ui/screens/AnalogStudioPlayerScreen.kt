@@ -35,11 +35,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
@@ -51,7 +51,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -63,11 +62,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,9 +79,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -104,14 +102,14 @@ import kotlin.math.roundToInt
 @Composable
 fun AnalogStudioPlayerScreen(
     videoItem: VideoStreamItem,
+    isExpanded: Boolean,
     engine: CleanVideoAudioEngine,
     presetManager: DspPresetManager,
     userLibraryManager: UserLibraryManager,
-    onBack: () -> Unit,
+    onWebViewReady: (WebView?) -> Unit,
+    onCollapseToMiniPlayer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-
     val dspSettings by engine.dspSettings.collectAsStateWithLifecycle()
     val outputSpec by engine.outputManager.outputSpec.collectAsStateWithLifecycle()
     val telemetry by engine.telemetry.collectAsStateWithLifecycle()
@@ -129,13 +127,14 @@ fun AnalogStudioPlayerScreen(
     val isYouTubeEmbed = videoItem.videoId.isNotBlank()
     var youtubeWebView by remember { mutableStateOf<WebView?>(null) }
 
-    // Record watch history & start streaming directly in YouTube WebView or Media3 ExoPlayer
-    LaunchedEffect(videoItem.videoId, videoItem.streamUrl) {
+    // Start streaming only when the selected video item changes (never restarts on minimize/expand)
+    LaunchedEffect(videoItem.id, videoItem.streamUrl) {
         userLibraryManager.recordWatchHistory(videoItem)
         if (isYouTubeEmbed) {
-            engine.enterYouTubeEmbedMode()
+            engine.enterYouTubeEmbedMode(videoItem)
         } else {
-            engine.playStream(videoItem.streamUrl)
+            onWebViewReady(null)
+            engine.playVideoItem(videoItem)
         }
     }
 
@@ -148,37 +147,9 @@ fun AnalogStudioPlayerScreen(
         )
     }
 
-    // Pause playback cleanly on lifecycle background and clean up WebView
-    DisposableEffect(lifecycleOwner, isYouTubeEmbed) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                engine.player.pause()
-                youtubeWebView?.onPause()
-                if (isYouTubeEmbed) {
-                    engine.setYouTubeEmbedPlaybackState(isPlaying = false, isBuffering = false)
-                }
-            } else if (event == Lifecycle.Event.ON_RESUME) {
-                youtubeWebView?.onResume()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            engine.player.pause()
-            if (isYouTubeEmbed) {
-                engine.setYouTubeEmbedPlaybackState(isPlaying = false, isBuffering = false)
-            }
-            youtubeWebView?.apply {
-                stopLoading()
-                loadUrl("about:blank")
-                destroy()
-            }
-            youtubeWebView = null
-        }
-    }
-
-    BackHandler {
-        onBack()
+    // Back gesture collapses Full Player -> Mini-Player Bar without pausing audio
+    BackHandler(enabled = isExpanded) {
+        onCollapseToMiniPlayer()
     }
 
     val updateDsp: (DspSettings, String?) -> Unit = { newSettings, newPresetId ->
@@ -186,24 +157,30 @@ fun AnalogStudioPlayerScreen(
         engine.applyDspSettings(newSettings)
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = StudioColors.BrushedTitaniumBg
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
+    Box(
+        modifier = if (isExpanded) {
+            modifier
                 .fillMaxSize()
                 .background(StudioColors.BrushedTitaniumBg)
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(
-                modifier = Modifier
+        } else {
+            modifier
+                .size(1.dp)
+                .alpha(0f)
+        },
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = if (isExpanded) {
+                Modifier
                     .widthIn(max = 860.dp)
                     .fillMaxSize()
                     .statusBarsPadding()
-            ) {
-                // Top Studio Navigation Bar with Favorite Heart Toggle
+            } else {
+                Modifier.size(1.dp)
+            }
+        ) {
+            // Slot 1: Top Studio Navigation Bar (visible only in FULL_PLAYER mode)
+            if (isExpanded) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -213,11 +190,11 @@ fun AnalogStudioPlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IconButton(
-                        onClick = onBack,
+                        onClick = onCollapseToMiniPlayer,
                         modifier = Modifier.testTag("back_to_catalog_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.Filled.KeyboardArrowDown,
                             contentDescription = stringResource(R.string.back_to_catalog),
                             tint = StudioColors.WarmAmberGlow
                         )
@@ -236,6 +213,7 @@ fun AnalogStudioPlayerScreen(
                         } else {
                             ""
                         }
+                        val mirrorPart = if (telemetry.usingMirrorFallback) " • MIRROR" else ""
                         Text(
                             text = "${telemetry.audioCodecLabel} • ${
                                 String.format(
@@ -243,7 +221,7 @@ fun AnalogStudioPlayerScreen(
                                     "%.1f kHz",
                                     telemetry.streamSampleRateHz / 1000f
                                 )
-                            } • ${telemetry.channelCount}CH$bitratePart",
+                            } • ${telemetry.channelCount}CH$bitratePart$mirrorPart",
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioColors.WarmAmberGlow,
                             maxLines = 1,
@@ -279,18 +257,27 @@ fun AnalogStudioPlayerScreen(
                         )
                     }
                 }
+            }
 
-                // 16:9 Video Player Surface (Official YouTube IFrame Embed or Media3 ExoPlayer)
-                Box(
-                    modifier = Modifier
+            // Slot 2: Persistent 16:9 Video Player Surface (YouTube WebView stays alive at 1.dp when minimized)
+            Box(
+                modifier = if (isExpanded) {
+                    Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                         .background(Color.Black)
-                ) {
-                    if (isYouTubeEmbed) {
+                } else {
+                    Modifier.size(1.dp)
+                }
+            ) {
+                if (isYouTubeEmbed) {
+                    key(videoItem.videoId) {
                         YouTubeEmbedPlayerView(
                             videoId = videoItem.videoId,
-                            onWebViewReady = { wv -> youtubeWebView = wv },
+                            onWebViewReady = { wv ->
+                                youtubeWebView = wv
+                                onWebViewReady(wv)
+                            },
                             onStateChanged = { isPlaying, isBuffering, errorMsg ->
                                 engine.setYouTubeEmbedPlaybackState(
                                     isPlaying = isPlaying,
@@ -302,43 +289,45 @@ fun AnalogStudioPlayerScreen(
                                 .fillMaxSize()
                                 .testTag("youtube_embed_webview")
                         )
-                    } else {
-                        AndroidView(
-                            factory = { ctx ->
-                                PlayerView(ctx).apply {
-                                    layoutParams = FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                    player = engine.player
-                                    useController = true
-                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                                }
-                            },
-                            update = { view ->
-                                if (view.player !== engine.player) {
-                                    view.player = engine.player
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
+                    }
+                } else if (isExpanded) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                player = engine.player
+                                useController = true
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            }
+                        },
+                        update = { view ->
+                            if (view.player !== engine.player) {
+                                view.player = engine.player
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (isExpanded && telemetry.isBuffering) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = StudioColors.WarmAmberGlow,
+                            strokeWidth = 3.dp
                         )
                     }
+                }
 
-                    if (telemetry.isBuffering) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.35f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = StudioColors.WarmAmberGlow,
-                                strokeWidth = 3.dp
-                            )
-                        }
-                    }
-
+                if (isExpanded) {
                     telemetry.errorMessage?.let { errorMsg ->
                         Box(
                             modifier = Modifier
@@ -366,7 +355,7 @@ fun AnalogStudioPlayerScreen(
                                 Button(
                                     onClick = {
                                         if (isYouTubeEmbed) {
-                                            engine.enterYouTubeEmbedMode()
+                                            engine.enterYouTubeEmbedMode(videoItem)
                                             youtubeWebView?.loadDataWithBaseURL(
                                                 "https://www.youtube-nocookie.com",
                                                 buildYouTubeEmbedHtml(videoItem.videoId),
@@ -375,7 +364,7 @@ fun AnalogStudioPlayerScreen(
                                                 null
                                             )
                                         } else {
-                                            engine.playStream(videoItem.streamUrl)
+                                            engine.playVideoItem(videoItem)
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(
@@ -395,8 +384,10 @@ fun AnalogStudioPlayerScreen(
                         }
                     }
                 }
+            }
 
-                // Compact Scrollable Analog Hi-Fi DSP Console (No VU Meter / Mic Permission Needed)
+            // Slot 3: Scrollable Analog Hi-Fi DSP Console (visible only in FULL_PLAYER mode)
+            if (isExpanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -414,7 +405,27 @@ fun AnalogStudioPlayerScreen(
                         .navigationBarsPadding(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // 1. Master DSP Bypass Header + Bright Green 24-Bit Float Active Badge
+                    // 1. Master DSP Bypass Header + Real-Time Diagnostic Pill
+                    val isDspHealthy = !dspSettings.isBypassed && telemetry.isDspEngineReady
+                    val statusBadgeColor = when {
+                        dspSettings.isBypassed -> StudioColors.TextMuted
+                        isYouTubeEmbed -> StudioColors.WarmAmberGlow
+                        isDspHealthy -> StudioColors.DacLockEmerald
+                        else -> StudioColors.IndicatorLedOrange
+                    }
+                    val statusBadgeBg = when {
+                        dspSettings.isBypassed -> StudioColors.RecessedWell
+                        isYouTubeEmbed -> Color(0xFF33240E)
+                        isDspHealthy -> StudioColors.DacLockEmerald.copy(alpha = 0.16f)
+                        else -> Color(0xFF33240E)
+                    }
+                    val statusBadgeLabel = when {
+                        dspSettings.isBypassed -> "DSP ENGINE: BYPASSED"
+                        isYouTubeEmbed -> "DSP ENGINE: STANDBY (YT EMBED)"
+                        isDspHealthy -> stringResource(R.string.dsp_active_label)
+                        else -> "DSP ENGINE: ATTACHING..."
+                    }
+
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
@@ -429,17 +440,13 @@ fun AnalogStudioPlayerScreen(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (dspSettings.isBypassed) {
-                                        StudioColors.RecessedWell
-                                    } else {
-                                        StudioColors.DacLockEmerald.copy(alpha = 0.16f)
-                                    },
+                                    color = statusBadgeBg,
                                     border = BorderStroke(
                                         1.dp,
                                         if (dspSettings.isBypassed) {
                                             StudioColors.MetalBezel
                                         } else {
-                                            StudioColors.DacLockEmerald
+                                            statusBadgeColor
                                         }
                                     )
                                 ) {
@@ -450,23 +457,15 @@ fun AnalogStudioPlayerScreen(
                                     ) {
                                         StatusLedDot(
                                             isLit = !dspSettings.isBypassed,
-                                            litColor = StudioColors.DacLockEmerald,
+                                            litColor = statusBadgeColor,
                                             size = 8.dp
                                         )
                                         Text(
-                                            text = if (dspSettings.isBypassed) {
-                                                "DSP ENGINE: BYPASSED"
-                                            } else {
-                                                stringResource(R.string.dsp_active_label)
-                                            },
+                                            text = statusBadgeLabel,
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = FontWeight.Bold
                                             ),
-                                            color = if (dspSettings.isBypassed) {
-                                                StudioColors.TextMuted
-                                            } else {
-                                                StudioColors.DacLockEmerald
-                                            }
+                                            color = statusBadgeColor
                                         )
                                     }
                                 }
@@ -492,14 +491,20 @@ fun AnalogStudioPlayerScreen(
                             }
 
                             Text(
-                                text = if (dspSettings.isBypassed) {
-                                    "UNITY GAIN (0.0 dB) • ORIGINAL STREAM AUDIO"
-                                } else {
-                                    String.format(
-                                        Locale.US,
-                                        "AUTO PRE-AMP: %+.1f dB • BRICKWALL LIMITER -1.5 dB (20:1)",
-                                        telemetry.preAmpCompensationDb
-                                    )
+                                text = when {
+                                    dspSettings.isBypassed -> {
+                                        "UNITY GAIN (0.0 dB) • ORIGINAL STREAM AUDIO"
+                                    }
+                                    isYouTubeEmbed -> {
+                                        "YOUTUBE EMBED PLAYBACK • PLAY DIRECT .MP4 FOR REAL-TIME 24-BIT DSP"
+                                    }
+                                    else -> {
+                                        String.format(
+                                            Locale.US,
+                                            "GENTLE TRIM: %+.1f dB • BRICKWALL -1.0 dB (16:1)",
+                                            telemetry.preAmpCompensationDb
+                                        )
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (dspSettings.isBypassed) {
@@ -685,7 +690,8 @@ fun AnalogStudioPlayerScreen(
                         }
                     )
 
-                    // 4. Dual Metallic Rotary Knobs (Sub-Bass 0..14dB & 3D Soundstage 0..100%)
+                    // 4. Dual Metallic Rotary Knobs (Dual-Stage Sub-Bass 0..100% & 3D Soundstage 0..100%)
+                    val subBassPercent = ((dspSettings.subBassBoostDb / 15f) * 100f).coerceIn(0f, 100f)
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
@@ -695,17 +701,14 @@ fun AnalogStudioPlayerScreen(
                         ) {
                             AnalogRotaryKnob(
                                 label = stringResource(R.string.sub_bass_label),
-                                value = dspSettings.subBassBoostDb,
-                                valueRange = 0f..14f,
-                                formattedValue = String.format(
-                                    Locale.US,
-                                    "+%.1f dB",
-                                    dspSettings.subBassBoostDb
-                                ),
-                                onValueChange = { newSubBass ->
-                                    val rounded = (newSubBass * 2f).roundToInt() / 2f
+                                value = subBassPercent,
+                                valueRange = 0f..100f,
+                                formattedValue = "${subBassPercent.roundToInt()}%",
+                                onValueChange = { percent ->
+                                    val mappedDb = (percent.coerceIn(0f, 100f) / 100f) * 15f
+                                    val snapped = (mappedDb * 4f).roundToInt() / 4f
                                     updateDsp(
-                                        dspSettings.copy(subBassBoostDb = rounded),
+                                        dspSettings.copy(subBassBoostDb = snapped),
                                         null
                                     )
                                 },
@@ -734,7 +737,7 @@ fun AnalogStudioPlayerScreen(
                         }
                     }
 
-                    // 5. Noise Gate & Clarity Loudness Sliders
+                    // 5. Noise Gate (-80..-20dB) & Clarity Gain (0..+8dB, 3.2kHz Shelf)
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -788,7 +791,7 @@ fun AnalogStudioPlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${stringResource(R.string.loudness_label)} (3.5kHz CLARITY)",
+                                    text = "${stringResource(R.string.loudness_label)} (3.2kHz SHELF)",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = StudioColors.TextSecondary
                                 )
@@ -815,7 +818,7 @@ fun AnalogStudioPlayerScreen(
                                         null
                                     )
                                 },
-                                valueRange = 0f..6f,
+                                valueRange = 0f..8f,
                                 enabled = !dspSettings.isBypassed,
                                 modifier = Modifier.testTag("slider_loudness_gain"),
                                 colors = SliderDefaults.colors(
@@ -827,7 +830,7 @@ fun AnalogStudioPlayerScreen(
                         }
                     }
 
-                    // 6. 10-Band Vertical Studio Faders (31Hz .. 16kHz)
+                    // 6. 10-Band Vertical Studio Faders (31Hz .. 16kHz, -15dB .. +15dB)
                     BrushedTitaniumPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -998,11 +1001,24 @@ private fun SavePresetDialog(
 @Composable
 private fun YouTubeEmbedPlayerView(
     videoId: String,
-    onWebViewReady: (WebView) -> Unit,
+    onWebViewReady: (WebView?) -> Unit,
     onStateChanged: (isPlaying: Boolean, isBuffering: Boolean, errorMsg: String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var loadedVideoId by remember { mutableStateOf("") }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onWebViewReady(null)
+            webViewRef?.apply {
+                stopLoading()
+                loadUrl("about:blank")
+                destroy()
+            }
+            webViewRef = null
+        }
+    }
 
     AndroidView(
         factory = { ctx ->
@@ -1031,6 +1047,7 @@ private fun YouTubeEmbedPlayerView(
                     YouTubePlayerJsBridge(onStateChanged = onStateChanged),
                     "AndroidBridge"
                 )
+                webViewRef = this
                 onWebViewReady(this)
             }
         },
@@ -1144,4 +1161,3 @@ private fun buildYouTubeEmbedHtml(rawVideoId: String): String {
         </html>
     """.trimIndent()
 }
-
