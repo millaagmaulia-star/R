@@ -1,0 +1,6 @@
+{
+  "name": "PureStream Studio",
+  "description": "Video-only online streaming player equipped with a 24-bit Audio DSP Engine and an Analog Hi-Fi Studio UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
